@@ -39,6 +39,11 @@ A place to leave yourself a note about a site, without leaving the page.
   new permission (`activeTab`) only lets TabVault draw the box on the tab
   you pressed the shortcut on. Nothing in private (incognito) windows.
 - Limits: 2,000 characters a note, 500 notes.
+- Fixed on the way: on a busy computer, a tab restored "unloaded" (from
+  Import, a snapshot, a shelf, a bookmark folder or the palette) could come
+  back as an empty tab with no address. TabVault now waits until the tab has
+  its address before unloading it; a tab that is slow to get one is simply
+  left loading.
 
 Not in this version: notes for one exact page, reminders, tags, sync
 between devices, a note pinned on the page, notes shown without the

@@ -775,8 +775,8 @@ same list to tick):
 5. In an incognito window (with TabVault allowed there) the shortcut does
    nothing.
 
-1.8.0 package: `dist/tabvault-1.8.0.zip`, 773,461 bytes, 45 files, SHA-256
-`8ccf4df49a6fa173e3ab528e10915d7f40efcbbeb64b933579f20c231bb16db3` (rebuilt after the review fixes of 2026-12-11, built twice from branch
+1.8.0 package: `dist/tabvault-1.8.0.zip`, 777,812 bytes, 45 files, SHA-256
+`10de145a86a819afaa75644994260037a6ef9a666ec46c4b335bfc72bf26a528` (rebuilt after the second review's fixes of 2026-12-12, built twice from branch
 `feat/quick-note-1.8` on a Windows checkout, the same hash both times; rebuild
 from the `v1.8.0` tag once it is reviewed and tagged, and check the hash again
 before the upload).
