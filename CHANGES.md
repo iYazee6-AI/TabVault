@@ -29,7 +29,11 @@ A place to leave yourself a note about a site, without leaving the page.
 - **Backed up with the rest.** The JSON export of this session carries your
   notes, and Import offers to add the ones you do not have yet.
 - **What it touches.** The shortcut is the only thing that puts the box on
-  a page, and the box reads nothing from it. A note holds what you typed,
+  a page. The box is a small frame of TabVault's own laid over the page,
+  not a part of the page: the page's scripts cannot read your notes or what
+  you type in it, and the little script that places it reads nothing from
+  the page. (A page can still cover or hide the box, as it can anything
+  shown over it.) A note holds what you typed,
   the site's name, the page's title when you wrote it, and the dates;
   never the page's address or anything on the page. No install warning: the
   new permission (`activeTab`) only lets TabVault draw the box on the tab

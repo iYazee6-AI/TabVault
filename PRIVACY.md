@@ -81,20 +81,37 @@ whatever the pages you have open happen to be.
 
 - TabVault never reads the **content** of any web page. It can see the
   address, title and favicon of a tab, and nothing inside it.
-- Two features put something of TabVault's on a page, each one packaged
-  script that draws and reads nothing: Focus mode's veil and Quick note's
-  box, described next. Nothing else in TabVault touches a page.
+- Two features put something of TabVault's on a page: Focus mode's veil and
+  Quick note's frame, described next. Each is put there by one small script
+  from inside the extension, and neither script reads anything from the
+  page. Nothing else in TabVault touches a page.
 - **Quick note** (1.8, only when you press its shortcut, Alt+Shift+N by
-  default) draws a small box at the top right of the page you are on, so
+  default) shows a small box at the top right of the page you are on, so
   you can type a note. Pressing the shortcut is what lets TabVault do that,
   on that one tab, through Chrome's `activeTab` permission; it happens at no
-  other time, on no other tab, and it needs no access to your pages
-  otherwise. The box's script is a file inside the extension. It reads
+  other time and on no other tab. What is put on the page is a small script
+  from inside the extension that does one thing: it places a frame. It reads
   nothing from the page: not its text, its forms, what you selected, its
-  cookies or its address. The page's own scripts cannot reach into the box.
-  The box shows the notes you already wrote for that site and for all
-  sites, and sends TabVault only what you type into it, whether the note is
-  for this site or all sites, and your click on "Open all notes"; TabVault takes the site's name and the tab's title from
+  cookies or its address. The box itself is a page of TabVault shown inside
+  that frame; it is not part of the web page. The notes it shows (the ones
+  you wrote for that site and for all sites) and what you type stay in
+  TabVault's frame. In our tests the page's own scripts could not read what
+  is in the frame, did not receive the keys typed in it, got nothing from
+  the browser's text selection when a note in it was selected, and had no
+  way to send it a message. What the page can still do: notice that
+  something was added to it and how large it is, and cover, move, hide or
+  remove it, as a page can do with anything shown on top of it. It cannot
+  make the box save, change or delete anything: the box can only save what
+  you type, and TabVault answers a box only when your key press opened it on
+  that tab a moment before, so a copy of the frame that a page loads by
+  itself stays empty and is told nothing. While a box is open TabVault keeps
+  a one-time code for that tab in `chrome.storage.session`. In the Chrome
+  version we tested, a page could not load the frame by its fixed address,
+  so it could not use it to find out whether TabVault is installed; in an
+  older Chrome it may be able to learn that much, and nothing more. The box
+  sends TabVault only what you type into it, whether the note is for this
+  site or all sites, your click on "Open all notes", and that it should
+  close; TabVault takes the site's name and the tab's title from
   Chrome's tab list, as it does for every tab. To show how many notes a
   site has, TabVault looks only at the address of each tab, which it
   already sees. Where Chrome does not allow the box (its own pages, the Web
@@ -213,14 +230,14 @@ pages are skipped.
   the TabVault page.
 - **sidePanel**: to show the same TabVault page in Chrome's side panel when
   you open it there. It grants no access to any website.
-- **activeTab** (1.8): lets TabVault draw the quick-note box on the one tab
-  you are on, at the moment you press the Quick note shortcut, and at no
+- **activeTab** (1.8): lets TabVault place the quick-note frame on the one
+  tab you are on, at the moment you press the Quick note shortcut, and at no
   other time. It shows no warning at install and gives no standing access to
   any website; the access ends when that tab goes to another site or closes.
 - **scripting**: the means by which the two packaged scripts above are put
-  on a page: Quick note's box on the shortcut (under `activeTab`), and Focus
-  mode's veil (only after you grant Focus mode's optional permission). It
-  reaches no page by itself.
+  on a page: the one that places Quick note's frame, on the shortcut (under
+  `activeTab`), and Focus mode's veil (only after you grant Focus mode's
+  optional permission). It reaches no page by itself.
 - **contextMenus**: three items in the right-click menu of TabVault's own
   toolbar icon (open the side panel, open the full page, Focus mode). It
   adds nothing to any web page's menu.
