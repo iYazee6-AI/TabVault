@@ -14,7 +14,7 @@ const BASE = `http://localhost:${PORT}/test-pages`;
 // extensions), so no window appears on the screen; the same switch as tools/screenshots.js.
 const HEADLESS = process.env.TABVAULT_HEADLESS === "1";
 
-const ORDER = ["A", "B", "C", "D", "E", "F", "G", "H", "I-a", "I-b", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "TA", "TC", "TD", "TE", "TF", "TG", "NA", "NB", "NC", "ND", "NE", "NF", "TB"];
+const ORDER = ["A", "B", "C", "D", "E", "F", "G", "H", "I-a", "I-b", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "TA", "TC", "TD", "TE", "TF", "TG", "NA", "NB", "NC", "ND", "NE", "NF", "NG", "TB"];
 // --only W,X (or TABVAULT_E2E_ONLY=W,X) runs just those scenarios. The shared fixtures and the
 // steps between scenarios still run, so a scenario alone sees the same setup as in the full run.
 const onlyArg = process.argv.indexOf("--only");
@@ -2204,7 +2204,11 @@ async function main() {
         const folderWin = await waitFor(async () => {
           const ws = await bm(() => chrome.windows.getAll({ populate: true }).then((all) => all.map((w) => ({ id: w.id, urls: w.tabs.map((t) => t.url || t.pendingUrl) }))));
           const w = ws.find((x) => !before.has(x.id));
-          return w && w.urls.length === 2 ? w : null;
+          // Both tabs, each with its address. Before 1.8 the restore unloaded a tab before it had
+          // one, which under load left an empty tab for good (urls[1] undefined here: 3 of 6 runs
+          // alone on this branch and 3 of 6 on main with 12 busy processes beside); app/dialogs.js
+          // now waits for the address before it unloads, and this wait would time out if it did not.
+          return w && w.urls.length === 2 && w.urls.every(Boolean) ? w : null;
         }, { timeout: 10000 });
         extraWindows.push(folderWin.id);
         assert(folderWin.urls[0].endsWith("one.html?ah=quokka") && folderWin.urls[1].endsWith("two.html?ah=bread"), `folder window ${JSON.stringify(folderWin.urls)}`);
@@ -2787,7 +2791,7 @@ async function main() {
     }
 
     // ---------------------------------------------------------------
-    // 1.8 "Quick note" scenarios NA to NF. Playwright cannot press a browser-level command, so the
+    // 1.8 "Quick note" scenarios NA to NG. Playwright cannot press a browser-level command, so the
     // shortcut is called through self.runQuickNote(tab), the function the Alt+Shift+N command
     // calls with the tab Chrome hands it. The harness copy holds <all_urls> (for Focus mode), so
     // the script injection here does not prove the activeTab grant itself: that is a real-install
@@ -2822,8 +2826,10 @@ async function main() {
       const b = globalThis.tabvaultNoteBox;
       if (!b) return null;
       const r = b.host.getBoundingClientRect();
-      return { shadow: b.host.shadowRoot === null ? "closed" : "open", tag: b.host.localName, attrs: b.host.getAttributeNames(), size: [Math.round(r.width), Math.round(r.height)], src: b.frame.src.split("#")[0] };
+      return { shadow: b.host.shadowRoot === null ? "closed" : "open", tag: b.host.localName, attrs: b.host.getAttributeNames(), size: [Math.round(r.width), Math.round(r.height)], src: b.frame.src.split("#")[0], pointer: b.host.style.getPropertyValue("pointer-events"), opacity: b.frame.style.getPropertyValue("opacity") };
     } }).then((res) => (res[0] ? res[0].result : null)), tabId);
+    // What the page itself can find of the holder: a plain div under the document element whose only attribute is its style.
+    const holdersIn = (page) => page.evaluate(() => [...document.documentElement.children].filter((e) => e.tagName === "DIV" && e.getAttributeNames().join() === "style").length);
     const iconOf = (id) => ev(async (tabId) => ({
       text: await chrome.action.getBadgeText({ tabId }), color: (await chrome.action.getBadgeBackgroundColor({ tabId })).join(), title: await chrome.action.getTitle({ tabId }),
       globalText: await chrome.action.getBadgeText({}), globalColor: (await chrome.action.getBadgeBackgroundColor({})).join(), globalTitle: await chrome.action.getTitle({}),
@@ -2855,11 +2861,11 @@ async function main() {
         const b1 = await waitFor(async () => { const b = await boxState(page); return b && b.focusIsArea ? b : null; }, { timeout: 10000 });
         const h1 = await holderState(tab.id);
         assert(h1 && h1.shadow === "closed" && h1.attrs.join() === "style" && h1.src.endsWith("/app/quick-note-frame.html") && !h1.src.startsWith(ownPrefix), `holder: ${JSON.stringify(h1)}`);
-        b1.tag = h1.tag;
+        assert(h1.tag === "div" && h1.pointer === "auto" && h1.opacity === "1", `holder once drawn: ${JSON.stringify(h1)}`);
         assert(b1.text.includes("Quick note") && b1.text.includes("localhost") && b1.text.includes("Your note") && b1.text.includes("This site") && b1.text.includes("All sites") && b1.text.includes("Save"), `box text: ${b1.text}`);
         assert(b1.scope === "site" && b1.focusIsArea && !b1.text.includes("Open all notes"), `box start: ${JSON.stringify(b1)}`);
-        const seen = await page.evaluate((t) => { const h = document.querySelector(t); return h ? { shadow: h.shadowRoot === null ? "hidden" : "visible", id: h.id, cls: h.className, text: h.textContent, kids: h.childElementCount } : null; }, b1.tag);
-        assert(seen && seen.shadow === "hidden" && !seen.id && !seen.cls && seen.text === "" && seen.kids === 0 && !b1.tag.includes("tab") && !b1.tag.includes("note"), `what the page sees: ${b1.tag} ${JSON.stringify(seen)}`);
+        const seen = await page.evaluate(() => { const h = [...document.documentElement.children].find((e) => e.tagName === "DIV" && e.getAttributeNames().join() === "style"); return h ? { shadow: h.shadowRoot === null ? "hidden" : "visible", id: h.id, cls: h.className, text: h.textContent, kids: h.childElementCount, custom: h.localName.includes("-") } : null; });
+        assert(seen && seen.shadow === "hidden" && !seen.id && !seen.cls && seen.text === "" && seen.kids === 0 && !seen.custom && (await holdersIn(page)) === 1, `what the page sees: ${JSON.stringify(seen)}`);
 
         await page.keyboard.type("Ask Faisal about the release branch");
         await page.keyboard.press("Shift+Enter");
@@ -2871,7 +2877,7 @@ async function main() {
         assert(saved.scope === "site" && saved.host === "localhost" && saved.title === tab.title && saved.createdAt === saved.updatedAt, `note: ${JSON.stringify(saved)}`);
         assert(Object.keys(saved).sort().join() === "createdAt,host,id,scope,text,title,updatedAt", `stored fields: ${Object.keys(saved).sort().join()}`);
         await waitFor(async () => (await boxState(page)) === null && (await holderState(tab.id)) === null, { timeout: 5000 });
-        assert(await page.evaluate((t) => !document.querySelector(t), b1.tag), "the holder stayed in the page after saving");
+        assert((await holdersIn(page)) === 0, "the holder stayed in the page after saving");
 
         const second = await quickNote(await tabNow(tab.id));
         assert(second.mode === "inject", `second press: ${JSON.stringify(second)}`);
@@ -2896,13 +2902,13 @@ async function main() {
         // A script of the page cannot save through the box: it has no way in, and a made-up event is ignored.
         await quickNote(await tabNow(tab.id));
         await waitFor(() => boxState(page), { timeout: 10000 });
-        await page.evaluate((t) => { const h = document.querySelector(t); for (const type of ["keydown", "click"]) h.dispatchEvent(new KeyboardEvent(type, { key: "Enter", bubbles: true, composed: true })); h.click(); }, b1.tag);
+        await page.evaluate(() => { const h = [...document.documentElement.children].find((e) => e.tagName === "DIV" && e.getAttributeNames().join() === "style"); for (const type of ["keydown", "click"]) h.dispatchEvent(new KeyboardEvent(type, { key: "Enter", bubbles: true, composed: true })); h.click(); });
         await noteFrameOf(page).evaluate(() => { const a = document.getElementById("qn-text"); a.value = "forged"; document.getElementById("qn-save").click(); a.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
         await new Promise((r) => setTimeout(r, 500));
         await page.keyboard.press("Escape");
         const total = (await notesList()).length;
         assert(total === 2, `notes after Esc and the made-up events: ${total}`);
-        record("NA", "PASS", `runQuickNote on ${tab.url}: mode inject, a holder <${b1.tag}> with a closed shadow root (the page sees no id, class, text or child) of ${h1.size.join(" x ")} px whose frame is the extension's page at a per-session address; typed two lines with Shift+Enter, Enter saved ${JSON.stringify(saved.text)} for host "${saved.host}" with title "${saved.title}" and only the seven fields; the box closed itself. Second press listed "1 note for this site"; Tab then Space chose All sites, Enter saved "${everywhere.text}" with no host; third press showed both headings in order; Esc and untrusted events saved nothing (2 notes).`);
+        record("NA", "PASS", `runQuickNote on ${tab.url}: mode inject, a holder (a plain ${h1.tag}) with a closed shadow root (the page sees no id, class, text or child) of ${h1.size.join(" x ")} px whose frame is the extension's page at a per-session address; typed two lines with Shift+Enter, Enter saved ${JSON.stringify(saved.text)} for host "${saved.host}" with title "${saved.title}" and only the seven fields; the box closed itself. Second press listed "1 note for this site"; Tab then Space chose All sites, Enter saved "${everywhere.text}" with no host; third press showed both headings in order; Esc and untrusted events saved nothing (2 notes).`);
       } catch (e) {
         record("NA", "FAIL", e.message);
       } finally {
@@ -3463,9 +3469,14 @@ async function main() {
         await embed(page, `${dynamicUrl}#${word}`);
         await embed(page, `${staticUrl}#${word}`);
         await new Promise((res) => setTimeout(res, 800));
+        // A refused copy leaves for a blank page (so a refused real frame never leaves its holder
+        // behind); the copy with no word never asks and stays, empty, to be questioned below.
         const copies = copiesOf(page);
-        const staticBlocked = copies.length === 3;
-        assert(copies.length === 3 || copies.length === 4, `copies that loaded: ${copies.length}`);
+        const staticBlocked = page.frames().some((f) => f.url().startsWith("chrome-error://"));
+        assert(copies.length === 1, `copies still on the frame page: ${copies.length}`);
+        const blanks = page.frames().filter((f) => f.url() === "about:blank");
+        assert(blanks.length >= 2, `refused copies that left for a blank page: ${blanks.length}`);
+        for (const f of blanks) assert((await f.evaluate(() => document.body.textContent.trim()).catch(() => "")) === "", "a refused copy shows text");
         const answers = [];
         for (const f of copies) answers.push(await probe(f));
         for (const a of answers) {
@@ -3486,9 +3497,7 @@ async function main() {
         const withLive = [];
         for (const f of copiesOf(page)) withLive.push(await f.evaluate(() => Boolean(document.getElementById("qn-box"))));
         assert(withLive.filter(Boolean).length === 1, `frames that drew the box: ${JSON.stringify(withLive)}`);
-        const thief = copiesOf(page)[copiesOf(page).length - 1];
-        const stolen = await probe(thief);
-        assert(!stolen.drawn && refused(stolen.open) && refused(stolen.add), `a copy with the open box's word: ${JSON.stringify(stolen)}`);
+        assert((await boxState(page)) !== null && (await holdersIn(page)) === 1, "the real box did not survive a copy with its word");
         await page.bringToFront();
         await ev((id) => chrome.scripting.executeScript({ target: { tabId: id }, func: () => globalThis.tabvaultNoteBox.frame.focus() }), tab.id);
         await page.keyboard.type("the real box still works");
@@ -3531,9 +3540,8 @@ async function main() {
         const movedPage = await notePage("one.html?nf=moved");
         await waitFor(async () => (await tabNow(outerTab.id)).status === "complete", { timeout: 8000 });
         await ev(async ({ id, nonce }) => {
-          const { focusVeilTag } = await chrome.storage.local.get("focusVeilTag");
           const target = { tabId: id, frameIds: [0] };
-          await chrome.scripting.executeScript({ target, func: (i) => { globalThis.tabvaultNoteInit = i; }, args: [{ tag: focusVeilTag + "-q", nonce }] });
+          await chrome.scripting.executeScript({ target, func: (i) => { globalThis.tabvaultNoteInit = i; }, args: [{ nonce }] });
           await chrome.scripting.executeScript({ target, files: ["app/quick-note.js"] });
         }, { id: outerTab.id, nonce: movedWord });
         const movedBox = await waitFor(() => boxState(movedPage), { timeout: 10000 });
@@ -3545,10 +3553,151 @@ async function main() {
           try { return { reply: await self.runQuickNote(t), stubbed: chrome.tabs.get !== real }; } finally { chrome.tabs.get = real; }
         }, await tabNow(tab.id));
         assert(raced.stubbed && raced.reply.mode === "none" && (await holderState(tab.id)) === null, `the tab moved on under the command: ${JSON.stringify(raced)}`);
-        record("NF", "PASS", `capture listeners on window and document (keydown, keypress, keyup, beforeinput, input, paste, composition) recorded ${heard.length} events while "my private words" was typed, switched to All sites and saved; no message reached the page; the page's getSelection was "" while "${selectedInside.slice(0, 30)}..." was selected in the box; window.frames is empty (the page has no handle on the frame to read, post to or navigate), and neither the notes, the word nor a chrome-extension address is in the page's DOM or its resource timings. Page-made copies (${copies.length} loaded; the static address ${staticBlocked ? "was blocked by Chrome" : "loaded"}): all empty, noteBoxOpen, noteAdd and noteOpenAll answered {"ok":false}, a page's noteDelete and notesImport not answered, ${countBefore} notes before and after. A copy with the open box's own word: refused (another document) while the real box went on and saved. A fresh word in a copy nested inside a 127.0.0.1 frame: empty, grant unclaimed; the frame page as its own tab: empty. A content script's noteAdd: ${oldPath}. A holder placed after the tab moved to 127.0.0.1 showed that site (no localhost note); the command with the tab moved under it: mode ${raced.reply.mode}.`);
+        record("NF", "PASS", `capture listeners on window and document (keydown, keypress, keyup, beforeinput, input, paste, composition) recorded ${heard.length} events while "my private words" was typed, switched to All sites and saved; no message reached the page; the page's getSelection was "" while "${selectedInside.slice(0, 30)}..." was selected in the box; window.frames is empty (the page has no handle on the frame to read, post to or navigate), and neither the notes, the word nor a chrome-extension address is in the page's DOM or its resource timings. Page-made copies (the fixed address ${staticBlocked ? "was blocked by Chrome" : "loaded"}): those with a word were refused and left for a blank page (${blanks.length}), the one without never asked; all empty; its noteBoxOpen, noteAdd and noteOpenAll were answered {"ok":false}, a page's noteDelete and notesImport not answered, ${countBefore} notes before and after. A copy with the open box's own word: refused (another document) while the real box went on and saved. A fresh word in a copy nested inside a 127.0.0.1 frame: empty, grant unclaimed; the frame page as its own tab: empty. A content script's noteAdd: ${oldPath}. A holder placed after the tab moved to 127.0.0.1 showed that site (no localhost note); the command with the tab moved under it: mode ${raced.reply.mode}.`);
       } catch (e) {
         record("NF", "FAIL", `${step}: ${e.message}`);
       } finally {
+        await clearNotes().catch(() => {});
+        for (const id of extra) await ev((tid) => chrome.tabs.remove(tid), id).catch(() => {});
+        if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // NG. The holder never lingers and cannot be stopped by the page (the second review of 1.8:
+    // a refused frame left an invisible 380 by 480 holder that swallowed the page's clicks until
+    // a reload, and a page could define the holder's custom element name so that no box appeared
+    // while the worker still said "inject"). A frame whose open is refused (its tab's grant was
+    // replaced before it asked) leaves no holder and the page's top right takes clicks again; a
+    // drawn box takes them, as it should; a reloaded frame and an Esc whose close is refused
+    // remove the holder; a page that defines custom elements and breaks its own createElement and
+    // attachShadow still gets the box (the holder is a plain div made in the isolated world); a
+    // holder that was not placed makes the command open the dashboard instead of saying
+    // "inject"; and in a second browser an extension reload while a box is open clears the holder.
+    // ---------------------------------------------------------------
+    if (want("NG")) {
+      let winId = null;
+      let clean = null;
+      let step = "setup";
+      const extra = [];
+      const CLEAN_DIR = path.join(ROOT, "userdata-reload");
+      try {
+        await resetUi();
+        await clearNotes();
+        const tabs = await makeWindow([`${BASE}/one.html?ng=1`]);
+        winId = tabs[0].windowId;
+        const tab = await tabNow(tabs[0].id);
+        const page = await notePage("one.html?ng=1");
+        await page.bringToFront();
+        const watchClicks = (p) => p.evaluate(() => { window.pageClicks = 0; document.addEventListener("click", () => { window.pageClicks++; }, true); });
+        // Where the holder sits: 16 px from the top right, 380 wide. A click in its middle.
+        const clickTopRight = async (p) => { const w = await p.evaluate(() => window.innerWidth); await p.mouse.click(w - 200, 200); return p.evaluate(() => window.pageClicks); };
+        const placeHolder = (id, nonce) => ev(async ({ tabId, word }) => {
+          const target = { tabId, frameIds: [0] };
+          await chrome.scripting.executeScript({ target, func: (i) => { globalThis.tabvaultNoteInit = i; }, args: [{ nonce: word }] });
+          return chrome.scripting.executeScript({ target, files: ["app/quick-note.js"] }).then((res) => res[0].result);
+        }, { tabId: id, word: nonce });
+        await watchClicks(page);
+        assert((await clickTopRight(page)) === 1 && (await holdersIn(page)) === 0, "the page's own click did not count");
+
+        step = "a refused open";
+        const oldWord = await ev((id) => self.issueNoteGrant(id), tab.id);
+        await ev((id) => self.issueNoteGrant(id), tab.id); // the tab's grant is replaced before the frame asks
+        const placed = await placeHolder(tab.id, oldWord);
+        const early = await holderState(tab.id);
+        assert(placed === true && (early === null || early.pointer === "none"), `a holder that has not drawn takes clicks: ${JSON.stringify(early)}`);
+        await waitFor(async () => (await holdersIn(page)) === 0 && (await holderState(tab.id)) === null, { timeout: 6000 });
+        const afterRefused = await clickTopRight(page);
+        assert(afterRefused === 2, `clicks reaching the page after a refused open: ${afterRefused - 1} of 1`);
+        assert((await boxState(page)) === null, "a refused frame drew the box");
+
+        step = "a drawn box, then its frame reloaded";
+        assert((await quickNote(await tabNow(tab.id))).mode === "inject", "the command did not place the box");
+        await waitFor(async () => { const b = await boxState(page); const h = await holderState(tab.id); return b && b.focusIsArea && h && h.pointer === "auto" && h.opacity === "1" ? b : null; }, { timeout: 10000 });
+        await page.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(res, 250))))); // see the note in the second browser below
+        const onBox = await clickTopRight(page);
+        assert(onBox === 2, `a click on the drawn box reached the page (${onBox - 2})`);
+        await noteFrameOf(page).evaluate(() => { location.reload(); }).catch(() => {});
+        await waitFor(async () => (await holdersIn(page)) === 0, { timeout: 6000 });
+        const afterReload = await clickTopRight(page);
+        assert(afterReload === 3 && (await boxState(page)) === null, `after the frame was reloaded: clicks ${afterReload}`);
+
+        step = "Esc when the close is refused";
+        await quickNote(await tabNow(tab.id));
+        await waitFor(async () => { const b = await boxState(page); return b && b.focusIsArea ? b : null; }, { timeout: 10000 });
+        await ev(() => chrome.storage.session.set({ noteGrants: {} })); // whatever happened to the grant
+        await page.keyboard.press("Escape");
+        await waitFor(async () => (await holdersIn(page)) === 0, { timeout: 6000 });
+        const afterEsc = await clickTopRight(page);
+        assert(afterEsc === 4, `after Esc with the close refused: clicks ${afterEsc}`);
+
+        step = "a holder that was not placed";
+        const tabsBefore = (await ev(() => chrome.tabs.query({}))).map((t) => t.id);
+        const notPlaced = await ev(async (t) => {
+          const real = chrome.scripting.executeScript;
+          chrome.scripting.executeScript = (o) => (o.files ? Promise.resolve([{ result: false }]) : real.call(chrome.scripting, o));
+          try {
+            const reply = await self.runQuickNote(t);
+            const { noteGrants = {} } = await chrome.storage.session.get("noteGrants");
+            return { reply, stubbed: chrome.scripting.executeScript !== real, grant: noteGrants[t.id] || null };
+          } finally { chrome.scripting.executeScript = real; }
+        }, await tabNow(tab.id));
+        assert(notPlaced.stubbed && notPlaced.reply.mode === "page" && notPlaced.reply.why.includes("not placed") && notPlaced.grant === null, `not placed: ${JSON.stringify(notPlaced)}`);
+        const fallback = await waitFor(async () => context.pages().find((p) => p.url().includes(`index.html?note=`)) || null, { timeout: 10000 });
+        await fallback.waitForSelector("#dialog #note-text", { timeout: 10000 });
+        for (const t of await ev(() => chrome.tabs.query({}))) if (!tabsBefore.includes(t.id)) extra.push(t.id);
+        for (const id of extra.splice(0)) await ev((tid) => chrome.tabs.remove(tid), id).catch(() => {});
+
+        step = "a page that tries to stop the box";
+        await page.bringToFront();
+        await page.evaluate(() => {
+          customElements.define("x-evil-holder", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "open" }); } });
+          Element.prototype.attachShadow = () => { throw new Error("the page broke attachShadow"); };
+          Document.prototype.createElement = () => { throw new Error("the page broke createElement"); };
+        });
+        const hostile = await quickNote(await tabNow(tab.id));
+        assert(hostile.mode === "inject", `on a page that breaks its own DOM calls: ${JSON.stringify(hostile)}`);
+        const drawn = await waitFor(async () => { const b = await boxState(page); return b && b.focusIsArea ? b : null; }, { timeout: 10000 });
+        const holder = await holderState(tab.id);
+        assert(holder.tag === "div" && holder.attrs.join() === "style" && holder.shadow === "closed", `the holder: ${JSON.stringify(holder)}`);
+        await page.keyboard.press("Escape");
+        await waitFor(async () => (await holderState(tab.id)) === null, { timeout: 6000 });
+
+        step = "the extension reloaded while a box is open";
+        fs.rmSync(CLEAN_DIR, { recursive: true, force: true });
+        clean = await chromium.launchPersistentContext(CLEAN_DIR, {
+          headless: HEADLESS,
+          ...(HEADLESS ? { channel: "chromium" } : {}),
+          args: [`--disable-extensions-except=${EXT_DIR}`, `--load-extension=${EXT_DIR}`, ...(HEADLESS ? ["--screen-info={0,0 1920x1200}"] : [])],
+        });
+        const cleanWorker = clean.serviceWorkers()[0] || (await clean.waitForEvent("serviceworker", { timeout: 10000 }));
+        const cleanPage = await clean.newPage();
+        await cleanPage.goto(`${BASE}/two.html?ng=reload`);
+        await watchClicks(cleanPage);
+        const cleanTab = await cleanWorker.evaluate((u) => chrome.tabs.query({}).then((ts) => ts.find((t) => t.url === u)), cleanPage.url());
+        const cleanReply = await cleanWorker.evaluate((t) => self.runQuickNote(t), cleanTab);
+        assert(cleanReply.mode === "inject", `second browser: ${JSON.stringify(cleanReply)}`);
+        await waitFor(async () => (await boxState(cleanPage)) !== null && (await holdersIn(cleanPage)) === 1, { timeout: 10000 });
+        // Drawn and told so: only then does the holder take clicks.
+        await waitFor(() => cleanWorker.evaluate((id) => chrome.scripting.executeScript({ target: { tabId: id }, func: () => Boolean(globalThis.tabvaultNoteBox && globalThis.tabvaultNoteBox.isShown()) }).then((res) => res[0].result), cleanTab.id), { timeout: 10000 });
+        // The frame is another process: the browser learns where it can be clicked a painted frame
+        // or two after it becomes visible (a click in that instant went to the holder's own
+        // element, seen here). Wait for the paints, as a person's hand does.
+        await cleanPage.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(res, 250)))));
+        const under = await cleanPage.evaluate(() => { const e = document.elementFromPoint(window.innerWidth - 200, 200); return { w: window.innerWidth, h: window.innerHeight, tag: e && e.tagName, attrs: e && e.getAttributeNames().join() }; });
+        const coveredClicks = await clickTopRight(cleanPage);
+        await cleanWorker.evaluate(() => { chrome.runtime.reload(); }).catch(() => {});
+        await waitFor(async () => (await holdersIn(cleanPage)) === 0, { timeout: 10000 });
+        const freeClicks = await clickTopRight(cleanPage);
+        assert(coveredClicks === 0 && freeClicks === 1, `extension reload: clicks reaching the page ${coveredClicks} while the box was open, ${freeClicks} after; under the point ${JSON.stringify(under)}`);
+        record("NG", "PASS", `a frame refused at open (its tab's grant replaced before it asked): the holder let clicks through while it waited and was gone, the page's top right took 1 of 1 click; a drawn box took the click itself (pointer-events auto, opacity 1), its frame reloaded: holder gone, click through; Esc with the close refused: holder gone, click through; the holder's file answering false: mode ${notPlaced.reply.mode} ("${notPlaced.reply.why}"), grant dropped, the dashboard opened with the box; a page that defined a custom element and broke its own createElement and attachShadow: mode ${hostile.mode}, the box drew ("${drawn.text.slice(0, 10)}...") in a plain ${holder.tag} with only a style attribute; second browser, chrome.runtime.reload() with a box open: clicks reaching the page ${coveredClicks} before, ${freeClicks} after, no holder left.`);
+      } catch (e) {
+        record("NG", "FAIL", `${step}: ${e.message}`);
+      } finally {
+        if (clean) await clean.close().catch(() => {});
+        fs.rmSync(CLEAN_DIR, { recursive: true, force: true });
         await clearNotes().catch(() => {});
         for (const id of extra) await ev((tid) => chrome.tabs.remove(tid), id).catch(() => {});
         if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
