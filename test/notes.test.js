@@ -72,7 +72,7 @@ test("the worker takes the box's messages only from the frame page in a sub-fram
   assert.equal(N.isNoteFrameSender(frameSender({ url: own + "app/index.html" }), own, RID), false, "the dashboard in a frame is not the box");
   assert.equal(N.isNoteFrameSender(frameSender({ url: own + "app/quick-note-frame.html.evil" }), own, RID), false);
   assert.equal(N.isNoteFrameSender(null, own, RID), false);
-  assert.deepEqual(N.NOTE_FRAME_TYPES, ["noteBoxOpen", "noteAdd", "noteOpenAll", "noteBoxClose"], "no delete, no edit, no import from the box");
+  assert.deepEqual(N.NOTE_FRAME_TYPES, ["noteBoxOpen", "noteBoxDrawn", "noteAdd", "noteOpenAll", "noteBoxClose"], "no delete, no edit, no import from the box");
 });
 
 test("a TabVault page is the dashboard tab or the side panel, never the frame page and never a sub-frame", () => {

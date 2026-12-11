@@ -9,8 +9,12 @@
 // ago and that this document is that frame (the one-time word in the address is checked together
 // with the tab and the time, and is worth nothing alone). A copy made by a page gets a refusal and
 // stays empty. It listens to no window message at all; it talks only to the worker. The only
-// things it can ask: the notes to show, save this text, open the Notes section, close me. There
-// is no way to delete or change a note from here. Text nodes only.
+// things it can ask: the notes to show, save this text, open the Notes section, close me (and it
+// says when it has drawn). There is no way to delete or change a note from here. Text nodes only.
+//
+// It never leaves an empty frame behind: refused, closed, or unable to say that it drew, it goes
+// to a blank page, and the holder on the page removes itself when its frame loads a second time
+// (app/quick-note.js).
 (() => {
   // Only as the direct child of a tab's page: never as a tab of its own, never deeper.
   if (window.parent === window || window.parent !== window.top) return;
@@ -34,6 +38,12 @@
     return node;
   };
   const GONE = "TabVault was updated or reloaded. Press the shortcut again.";
+  let left = false;
+  const leave = () => {
+    if (left) return;
+    left = true;
+    location.replace("about:blank");
+  };
 
   function draw(data) {
     const theme = data.theme === "light" || data.theme === "dark" ? data.theme : "system";
@@ -95,7 +105,8 @@
       if (closed) return;
       closed = true;
       box.remove(); // nothing stays on screen even if the frame itself is slow to go
-      send({ type: "noteBoxClose" });
+      // Answered or refused, with the extension there or gone: the frame leaves, so the holder goes.
+      send({ type: "noteBoxClose" }).then(leave, leave);
     };
     function saveNote() {
       if (busy || closed) return;
@@ -124,7 +135,10 @@
     area.focus();
     // The frame gets the keyboard a moment after it is placed: the text area takes it then.
     window.addEventListener("focus", () => { if (!closed && (document.activeElement === document.body || !document.activeElement)) area.focus(); });
+    // Drawn: the worker tells the holder to show the frame and take clicks. If that cannot be said
+    // (the grant is gone, the holder is gone), there is no box to use: leave.
+    send({ type: "noteBoxDrawn" }).then((r) => { if (!r || r.ok !== true) { closed = true; box.remove(); leave(); } });
   }
 
-  send({ type: "noteBoxOpen", nonce }).then((r) => { if (r && r.ok === true) draw(r); });
+  send({ type: "noteBoxOpen", nonce }).then((r) => { if (r && r.ok === true) draw(r); else leave(); });
 })();

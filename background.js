@@ -1252,10 +1252,8 @@ self.issueNoteGrant = issueNoteGrant; // the e2e harness plays a page that someh
 chrome.tabs.onRemoved.addListener((tabId) => { dropNoteGrant(tabId); });
 
 async function injectNoteBox(tab, t, again = true) {
-  const veil = await getVeilTag();
-  // The holder's element name: the install's random name with a suffix, never an id a page could
-  // look for. The word lets the frame it places claim this tab's grant, once.
-  const init = { tag: veil + "-q", nonce: await issueNoteGrant(tab.id) };
+  // The word lets the frame the holder places claim this tab's grant, once.
+  const init = { nonce: await issueNoteGrant(tab.id) };
   // Awaits have passed since the key press: the tab must still be on the site the box was asked
   // for. If it moved on to another page that can take the box, start once more for that page;
   // otherwise do nothing. (The frame asks for its site again when it draws, so even a move after
@@ -1307,7 +1305,9 @@ async function showNotes() {
   return { ok: true };
 }
 // The box (the frame) may ask four things: what to show, save this text (for this site or for all
-// sites), open the dashboard's Notes, and close me. Each is answered only while the frame holds
+// sites), open the dashboard's Notes, and close me; and it says when it has drawn, which the
+// worker passes on to the holder in the page's top frame (until then the holder shows nothing and
+// lets clicks through). Each is answered only while the frame holds
 // its tab's grant; anything else gets { ok: false } and no word of why. The site and the title
 // are what Chrome says about the tab at that moment, never what the message says, so a tab that
 // moved on between the key press and the frame's question is shown its new site's notes.
@@ -1320,6 +1320,10 @@ async function noteFrameMessage(msg, sender) {
     // The holder script in the page's top frame removes the frame (it listens to the worker only).
     chrome.tabs.sendMessage(tabId, { type: "tabvaultNoteClose" }, { frameId: 0 }).catch(() => {});
     return { ok: true };
+  }
+  if (msg.type === "noteBoxDrawn") {
+    const told = await chrome.tabs.sendMessage(tabId, { type: "tabvaultNoteShown" }, { frameId: 0 }).catch(() => null);
+    return told && told.ok === true ? { ok: true } : REFUSED; // no holder to show: the frame leaves
   }
   if (msg.type === "noteOpenAll") return showNotes();
   const tab = await chrome.tabs.get(tabId).catch(() => null);
