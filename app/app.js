@@ -355,7 +355,14 @@
       selected: state.selected.size,
     });
     renderSelbar();
+    // The search also filters the Notes section (app/notes.js); it is redrawn only when the
+    // query changed, so a tab event never rebuilds it under the user's hands.
+    if (state.query !== notesQuery) {
+      notesQuery = state.query;
+      if (window.TabVaultApp && window.TabVaultApp.renderNotes) window.TabVaultApp.renderNotes();
+    }
   }
+  let notesQuery = "";
 
   function focusCursorRow(scroll = true) {
     const row = state.cursor === null ? null : document.querySelector(`.tab[data-tab="${state.cursor}"]`);
@@ -877,6 +884,8 @@
     { id: "snoozed", label: "Show snoozed tabs", run: () => window.TabVaultApp.showSnoozed() },
     { id: "tidy", label: "Tidy now (stale tabs, duplicates, lonely groups)", run: () => openDialog("tidy") },
     { id: "groupRules", label: "Group rules (put new tabs into groups by site)", run: () => openDialog("groupRules") },
+    { id: "newNote", label: "New note (for a site or for all sites)", keys: ["Alt+Shift+N"], run: () => openDialog("note", {}) },
+    { id: "notes", label: "Show notes", run: () => window.TabVaultApp.showNotes() },
     { id: "shelves", label: "Show shelves", run: () => { state.shelvesOpen = true; renderShelves(); if (state.shelves.length) $("shelves").scrollIntoView({ block: "nearest" }); else toast("No shelves yet: add one with Move to shelf or an idle rule in Settings"); } },
   ];
   const palette = { open: false, rows: [], index: 0, returnFocus: null, confirmAll: false, confirmFolder: -1 };
@@ -1367,6 +1376,8 @@
     moveToShelf, getShelves: () => state.shelves, openShelfItems, removeShelfItems, clearSelection, iconButton, favicon,
     forgetSelected: (ids) => { for (const id of ids) state.selected.delete(id); render(); },
     bookmarksOn: () => state.bm.on, bookmarkApi, moveBookmarksToDeleted, updateBookmarksOn,
+    // 1.8 (app/notes.js): the search text, the layout and the window this page is in.
+    getQuery: () => state.query, getLayout: () => state.layout, getCurrentWindowId: () => state.currentWindowId,
   };
 
   // ?focus=<windowId>: the worker opened this page to ask for Focus mode's permission (first use
@@ -1376,5 +1387,6 @@
     if (Number.isInteger(id) && id > 0) openDialog("focus", { windowId: id });
   }
 
-  loadSettings().then(refresh).then(wire).then(updateBookmarksOn).then(loadRecent).then(loadShelves).then(loadFocus).then(askFocusFromUrl).catch((e) => { console.error(e); $("grid").textContent = `TabVault could not start: ${e.message || e}`; });
+  // ready: settled once the page has started (app/notes.js waits for it before it reads a request).
+  window.TabVaultApp.ready = loadSettings().then(refresh).then(wire).then(updateBookmarksOn).then(loadRecent).then(loadShelves).then(loadFocus).then(askFocusFromUrl).catch((e) => { console.error(e); $("grid").textContent = `TabVault could not start: ${e.message || e}`; });
 })();

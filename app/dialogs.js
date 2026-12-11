@@ -152,6 +152,11 @@
       return what === "session" && rules.length ? { ...s, groupRules: rules } : s;
     }
 
+    // ... and the quick notes (1.8). Only the JSON file of this session holds them.
+    function notesToExport() {
+      return what === "session" && format !== "markdown" && App.getNotes ? App.getNotes() : [];
+    }
+
     async function prepare() {
       const mine = ++token;
       ready = null;
@@ -160,11 +165,12 @@
         const src = await source();
         if (mine !== token) return;
         const tabs = TV.countTabs(src.session);
-        if (!tabs) { info.textContent = "Nothing to export."; return; }
+        const notes = notesToExport();
+        if (!tabs && !notes.length) { info.textContent = "Nothing to export."; return; }
         ready = format === "markdown"
           ? { filename: TV.markdownFilename(src.now), text: TV.toMarkdown(src.session, { title: src.title }), type: "text/markdown" }
-          : { ...TV.toJsonFile(withRules(src.session), { now: src.now, version: VERSION }), type: "application/json" };
-        info.textContent = `${src.session.windows.length} window${src.session.windows.length === 1 ? "" : "s"}, ${tabs} tab${tabs === 1 ? "" : "s"} · file ${ready.filename}`;
+          : { ...TV.toJsonFile(withRules(src.session), { now: src.now, version: VERSION, notes }), type: "application/json" };
+        info.textContent = `${src.session.windows.length} window${src.session.windows.length === 1 ? "" : "s"}, ${tabs} tab${tabs === 1 ? "" : "s"}${notes.length ? `, ${notes.length} note${notes.length === 1 ? "" : "s"}` : ""} · file ${ready.filename}`;
         dl.disabled = false; copy.disabled = false;
       } catch (e) {
         if (mine === token) info.textContent = e.message || String(e);
@@ -339,7 +345,7 @@
       let session;
       try { session = TV.parseImportText(t); }
       catch (e) { preview.replaceChildren(el("p", { class: "muted", id: "import-summary" }, e.message)); return; }
-      preview.replaceChildren(...rulesImportNodes(session), ...chooserNodes(box, session, "Import"));
+      preview.replaceChildren(...extrasImportNodes(session), ...restoreNodes(box, session, "Import"));
     };
     area.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(update, 250); });
     box.replaceChildren(
@@ -351,7 +357,18 @@
   };
 
   function showRestore(box, session, title) {
-    box.replaceChildren(el("h2", {}, `${title}: choose windows to restore`), ...rulesImportNodes(session), ...chooserNodes(box, session, title));
+    box.replaceChildren(el("h2", {}, session.windows.length ? `${title}: choose windows to restore` : title), ...extrasImportNodes(session), ...restoreNodes(box, session, title));
+  }
+
+  // What a JSON export carries beside its windows: group rules (1.7) and quick notes (1.8,
+  // app/notes.js), each added by its own button.
+  function extrasImportNodes(session) {
+    return [...rulesImportNodes(session), ...(App.notesImportNodes ? App.notesImportNodes(session) : [])];
+  }
+  // A backup with notes and no window (1.8) has nothing to restore: no chooser, only Close.
+  function restoreNodes(box, session, title) {
+    if (session.windows.length) return chooserNodes(box, session, title);
+    return [el("p", { class: "muted", id: "import-summary" }, "This file holds no windows to restore."), el("div", { class: "row" }, el("button", { type: "button", onclick: closeDialog }, "Close"))];
   }
 
   // A JSON export carrying group rules (1.7): one button adds the ones not already there.
@@ -605,6 +622,7 @@
     const density = el("select", {}, ...["comfortable", "compact"].map((d) => el("option", { value: d, selected: d === s.density ? "" : null }, d)));
     const lazy = el("input", { type: "checkbox", checked: s.lazyRestore !== false ? "" : null });
     const badge = el("select", { "aria-label": "Icon badge" }, ...[["total", "Tab count"], ["unloaded", "Unloaded tabs"], ["off", "Off"]].map(([value, label]) => el("option", { value, selected: value === s.badge ? "" : null }, label)));
+    const notesBadge = el("input", { type: "checkbox", id: "notes-badge", checked: s.notesBadge !== false ? "" : null });
     const ad = s.autoDiscard;
     const adOn = el("input", { type: "checkbox", id: "ad-enabled", checked: ad.enabled ? "" : null });
     const adMinutes = el("select", { id: "ad-minutes", "aria-label": "Idle threshold" }, ...TV.IDLE_MINUTES.map((m) => el("option", { value: String(m), selected: m === ad.minutes ? "" : null }, idleLabel(m))));
@@ -654,6 +672,7 @@
       el("label", { class: "row" }, lazy, " Load restored tabs only when opened (lazy)"),
       el("label", { class: "row" }, "Toolbar button opens ", actionOpens, el("span", { class: "muted" }, " (right-click the button for the other one)")),
       el("label", { class: "row" }, "Icon badge ", badge),
+      el("label", { class: "row" }, notesBadge, " Show notes count on the icon (on a site that has quick notes, in place of the badge above)"),
       el("label", { class: "row" }, recordClosed, " Remember recently closed tabs (kept on this computer, last 200)"),
       el("h3", {}, "Bookmarks"),
       el("label", { class: "row" }, bmOn, " Bookmarks: search them, save tabs as a folder, find duplicates, back them up"),
@@ -674,7 +693,7 @@
         const bk = Number(bmKeep.value);
         if (!Number.isInteger(bk) || bk < 1 || bk > TV.BACKUPS_KEEP_MAX) { err.textContent = `Bookmark backups must be a whole number between 1 and ${TV.BACKUPS_KEEP_MAX}.`; return; }
         const current = App.getSettings();
-        await App.saveSettings({ debounceSeconds: d, keepSnapshots: k, ignoreHash: hash.checked, theme: theme.value, showUrls: urls.checked, density: density.value, lazyRestore: lazy.checked, badge: badge.value, recordClosed: recordClosed.checked, actionOpens: actionOpens.value, bookmarkBackupsKeep: bk,
+        await App.saveSettings({ debounceSeconds: d, keepSnapshots: k, ignoreHash: hash.checked, theme: theme.value, showUrls: urls.checked, density: density.value, lazyRestore: lazy.checked, badge: badge.value, notesBadge: notesBadge.checked, recordClosed: recordClosed.checked, actionOpens: actionOpens.value, bookmarkBackupsKeep: bk,
           autoDiscard: { ...current.autoDiscard, enabled: adOn.checked, minutes: Number(adMinutes.value), keepPinned: adPinned.checked } });
         toast("Settings saved"); closeDialog();
       } }, "Save"), el("button", { onclick: closeDialog }, "Cancel")));
