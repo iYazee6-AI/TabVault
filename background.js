@@ -1251,15 +1251,27 @@ function checkNoteGrant(sender, msg, what) {
 self.issueNoteGrant = issueNoteGrant; // the e2e harness plays a page that somehow holds a fresh word
 chrome.tabs.onRemoved.addListener((tabId) => { dropNoteGrant(tabId); });
 
-async function injectNoteBox(tab, t) {
+async function injectNoteBox(tab, t, again = true) {
   const veil = await getVeilTag();
   // The holder's element name: the install's random name with a suffix, never an id a page could
   // look for. The word lets the frame it places claim this tab's grant, once.
   const init = { tag: veil + "-q", nonce: await issueNoteGrant(tab.id) };
+  // Awaits have passed since the key press: the tab must still be on the site the box was asked
+  // for. If it moved on to another page that can take the box, start once more for that page;
+  // otherwise do nothing. (The frame asks for its site again when it draws, so even a move after
+  // this check never shows another site's notes.)
+  const now = await chrome.tabs.get(tab.id).catch(() => null);
+  const t2 = TV.quickNoteTarget(now, OWN_PREFIX);
+  if (t2.mode !== "inject" || t2.host !== t.host) {
+    await dropNoteGrant(tab.id);
+    if (again && t2.mode === "inject") return injectNoteBox(now, t2, false);
+    return { ok: true, mode: "none", why: "the tab moved on" };
+  }
+  const target = { tabId: tab.id, frameIds: [0] }; // the top frame, said outright
   try {
     // Into this extension's isolated world first; the page never sees it.
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: (i) => { globalThis.tabvaultNoteInit = i; }, args: [init] });
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: [NOTE_FILE] });
+    await chrome.scripting.executeScript({ target, func: (i) => { globalThis.tabvaultNoteInit = i; }, args: [init] });
+    await chrome.scripting.executeScript({ target, files: [NOTE_FILE] });
   } catch (e) {
     await dropNoteGrant(tab.id);
     throw e;
