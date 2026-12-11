@@ -1,6 +1,17 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { planRestore } = require("../lib/restore-plan.js");
+const { planRestore, canUnloadRestored } = require("../lib/restore-plan.js");
+
+test("a restored tab is unloaded only once it has its address: unloaded earlier it stays empty for good", () => {
+  assert.equal(canUnloadRestored({ id: 1, url: "", pendingUrl: "https://a.com/", status: "loading" }), false, "just made: the address is still pending");
+  assert.equal(canUnloadRestored({ id: 1, url: "", status: "loading" }), false, "listed with no address at all");
+  assert.equal(canUnloadRestored({ id: 1, url: "https://a.com/", pendingUrl: "https://a.com/next", status: "loading" }), false, "on its way somewhere else");
+  assert.equal(canUnloadRestored({ id: 1, url: "https://a.com/", status: "loading" }), true, "committed: the page need not finish loading");
+  assert.equal(canUnloadRestored({ id: 1, url: "https://a.com/", status: "complete" }), true);
+  assert.equal(canUnloadRestored({ id: 1, url: "about:blank", status: "complete" }), true);
+  assert.equal(canUnloadRestored(null), false);
+  assert.equal(canUnloadRestored({ id: 1 }), false);
+});
 
 const session = {
   schema: 1,

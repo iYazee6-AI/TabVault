@@ -233,6 +233,18 @@
     const result = { windows: 0, tabs: 0, errors: [], skipped, discard };
     let discardFailures = 0;
     const names = {};
+    // At most 5 s for one tab and 20 s for a whole restore are spent waiting for addresses.
+    const waitUntil = Date.now() + 20000;
+    const hasItsAddress = async (tabId) => {
+      const end = Math.min(Date.now() + 5000, waitUntil);
+      for (;;) {
+        const tab = await chrome.tabs.get(tabId).catch(() => null);
+        if (!tab) return false;
+        if (TV.canUnloadRestored(tab)) return true;
+        if (Date.now() >= end) return false;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    };
     for (const step of steps) {
       try {
         switch (step.op) {
@@ -291,10 +303,15 @@
             if (ids.get(step.groupRef) === undefined) break;
             await chrome.tabGroups.update(ids.get(step.groupRef), { title: step.title, color: step.color, collapsed: step.collapsed });
             break;
-          case "discardTab":
-            if (ids.get(step.ref) === undefined) break;
-            await chrome.tabs.discard(ids.get(step.ref)).catch(() => { discardFailures++; });
+          case "discardTab": {
+            const tabId = ids.get(step.ref);
+            if (tabId === undefined) break;
+            // Only a tab that has its address is unloaded (lib/restore-plan.js canUnloadRestored);
+            // one that does not get it in time is left to load: slower, but never an empty tab.
+            if (!(await hasItsAddress(tabId))) break;
+            await chrome.tabs.discard(tabId).catch(() => { discardFailures++; });
             break;
+          }
           case "nameWindow":
             if (failedWindows.has(step.windowRef) || ids.get(step.windowRef) === undefined) break;
             names[ids.get(step.windowRef)] = step.name;
