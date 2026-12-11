@@ -712,3 +712,64 @@ same list to tick):
 `d482a7f28a83092b9148cd2acfc56fcf628c384200e951d51bbf51c6fb9a0b42` (rebuilt after the review fixes of 2026-11-20, built twice from branch
 `feat/tidy-1.7` on a Windows checkout, the same hash both times; rebuild from the `v1.7.0` tag
 once it is reviewed and tagged, and check the hash again before the upload).
+
+## 19. What's new in 1.8.0 "Quick note" (for the update)
+
+Built 2026-12-11 on branch `feat/quick-note-1.8`; not reviewed, not tagged,
+not uploaded. Once it is, upload only this package (it holds 1.5.0, 1.6.0 and
+1.7.0, none of which reached the store). Compared with 1.7.0 the manifest
+gains one **required** permission, `activeTab`, and one command,
+`quick-note` (Alt+Shift+N). `activeTab` shows no warning and is not one of the
+permissions that disable an extension at an update until the user accepts, so
+existing users are not prompted. `minimum_chrome_version` stays 123. In
+section 5, paste the reworded single purpose, the `tabs`, `storage`,
+`sidePanel` and `scripting` rows, the new `activeTab` row, the reworded
+remote-code justification and the Web history and Website content rows. In
+section 4, paste the whole description (it has the Quick note bullet, the
+reworded icon bullet and the reworded "WHAT IT NEVER DOES" line). Paste this
+block at the top of the description (it replaces any earlier NEW IN block):
+
+```
+NEW IN 1.8
+• Quick note: press Alt+Shift+N on any page, type, press Enter. The note is kept for that site, or for all sites.
+• Back on the site, the TabVault icon shows how many notes it has; the shortcut lists them and takes another.
+• All your notes on the TabVault page, grouped by site, searchable, and part of the JSON backup.
+• The note box reads nothing from the page; a note holds only what you typed, the site's name, the tab's title and the dates.
+```
+
+**Justification for `activeTab`** (paste into its box on the Privacy tab):
+
+```
+Used by one feature, Quick note, and only when the user presses its keyboard shortcut (the "quick-note" command, Alt+Shift+N by default). The key press grants access to the tab in front, and TabVault then injects one packaged script, app/quick-note.js, into that tab's top frame to draw a small note box (in a closed shadow root) where the user types a note about the site. The script reads nothing from the page: no text, forms, selection, cookies or address. The note is stored in the extension's local storage with the site's host name and the tab's title, both taken from chrome.tabs, never from the page. Nothing is injected at any other time or into any other tab, and no host permission is used for this. Without activeTab the user would have to leave the page and open TabVault's own page to write a note.
+```
+
+The notes' text is content the user types into TabVault's own box; it is
+stored only in `chrome.storage.local` and in the JSON export the user makes,
+and is never transmitted. It is not "website content" (nothing is read from a
+site) and not "user activity" (no clicks or keystrokes on pages are recorded),
+which is why those two rows of the data-usage table stay No.
+
+Before the upload, the real-install checks no automation covers, in real
+Chrome with the package loaded unpacked (`docs/store/upload-next.md` has the
+same list to tick):
+
+1. `chrome://extensions/shortcuts` shows "Quick note for the site you are on"
+   bound to Alt+Shift+N (Chrome leaves it unbound if another extension holds
+   the keys; bind it there).
+2. On a normal web page the shortcut opens the box with no permission prompt;
+   Enter saves; the icon on that tab shows the count on a dark plate with
+   amber digits and the tooltip "<n> notes for <site>", readable on a light
+   and on a dark toolbar; a tab on another site keeps the tab count.
+3. On `chrome://extensions` and on the Chrome Web Store the shortcut opens
+   the side panel with the note box (All sites on the first, the store's
+   site on the second).
+4. On a PDF tab the shortcut opens the TabVault page in a new tab with the
+   box, scoped to the PDF's site.
+5. In an incognito window (with TabVault allowed there) the shortcut does
+   nothing.
+
+1.8.0 package: `dist/tabvault-1.8.0.zip`, 760,280 bytes, 43 files, SHA-256
+`9a470343b9b2f38a72288cabd16a32611c3e9ac96193e9a1035fed7074684ee1` (built twice from branch
+`feat/quick-note-1.8` on a Windows checkout, the same hash both times; rebuild
+from the `v1.8.0` tag once it is reviewed and tagged, and check the hash again
+before the upload).
