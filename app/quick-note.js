@@ -26,7 +26,7 @@
   // One size whatever the frame shows, so the holder's size says nothing about the notes.
   set(host, {
     all: "initial", position: "fixed", top: "16px", right: "16px", "z-index": "2147483647", display: "block",
-    width: "380px", "max-width": "calc(100vw - 32px)", height: "440px", "max-height": "calc(100vh - 32px)",
+    width: "380px", "max-width": "calc(100vw - 32px)", height: "480px", "max-height": "calc(100vh - 32px)",
     margin: "0", padding: "0", border: "0",
   });
   const root = host.attachShadow({ mode: "closed" });

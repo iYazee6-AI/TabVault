@@ -14,7 +14,7 @@ const BASE = `http://localhost:${PORT}/test-pages`;
 // extensions), so no window appears on the screen; the same switch as tools/screenshots.js.
 const HEADLESS = process.env.TABVAULT_HEADLESS === "1";
 
-const ORDER = ["A", "B", "C", "D", "E", "F", "G", "H", "I-a", "I-b", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "TA", "TC", "TD", "TE", "TF", "TG", "NA", "NB", "NC", "ND", "NE", "TB"];
+const ORDER = ["A", "B", "C", "D", "E", "F", "G", "H", "I-a", "I-b", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "TA", "TC", "TD", "TE", "TF", "TG", "NA", "NB", "NC", "ND", "NE", "NF", "TB"];
 // --only W,X (or TABVAULT_E2E_ONLY=W,X) runs just those scenarios. The shared fixtures and the
 // steps between scenarios still run, so a scenario alone sees the same setup as in the full run.
 const onlyArg = process.argv.indexOf("--only");
@@ -2787,12 +2787,12 @@ async function main() {
     }
 
     // ---------------------------------------------------------------
-    // 1.8 "Quick note" scenarios NA to NE. Playwright cannot press a browser-level command, so the
+    // 1.8 "Quick note" scenarios NA to NF. Playwright cannot press a browser-level command, so the
     // shortcut is called through self.runQuickNote(tab), the function the Alt+Shift+N command
     // calls with the tab Chrome hands it. The harness copy holds <all_urls> (for Focus mode), so
     // the script injection here does not prove the activeTab grant itself: that is a real-install
-    // check. The box lives in a closed shadow root; its parts are read in the extension's
-    // isolated world, where the script keeps them, and it is driven with real key presses.
+    // check. The box is a page of the extension in a frame that the injected script places
+    // (inside a closed shadow root); Playwright reads the frame, and drives it with real key presses.
     // ---------------------------------------------------------------
     const NL = String.fromCharCode(10);
     const LOCAL_127 = `http://127.0.0.1:${PORT}/test-pages`;
@@ -2802,10 +2802,27 @@ async function main() {
     const quickNote = (tab) => ev((t) => self.runQuickNote(t), tab);
     const tabNow = (id) => ev((tabId) => chrome.tabs.get(tabId), id);
     const notePage = (part) => waitFor(async () => context.pages().find((p) => p.url().includes(part)) || null, { timeout: 15000 });
-    const boxState = (tabId) => ev((id) => chrome.scripting.executeScript({ target: { tabId: id }, func: () => {
+    // The box is the extension's frame page inside the web page: Playwright reads it as a frame.
+    const noteFrameOf = (page) => page.frames().find((f) => f.url().includes("app/quick-note-frame.html")) || null;
+    // The frame that drew the box (a page's own copies of the frame page stay empty).
+    const boxState = async (page) => {
+      for (const f of page.frames().filter((x) => x.url().includes("app/quick-note-frame.html"))) {
+        const state = await f.evaluate(() => {
+          const b = document.getElementById("qn-box");
+          if (!b) return null;
+          const on = document.querySelector('[role="radio"][aria-checked="true"]');
+          return { text: b.textContent, value: document.getElementById("qn-text").value, scope: on ? on.dataset.scope : "", status: document.getElementById("qn-status").textContent, focusIsArea: document.activeElement === document.getElementById("qn-text") };
+        }).catch(() => null);
+        if (state) return state;
+      }
+      return null;
+    };
+    // The holder the injected script keeps in the extension's isolated world: the element with the random name.
+    const holderState = (tabId) => ev((id) => chrome.scripting.executeScript({ target: { tabId: id }, func: () => {
       const b = globalThis.tabvaultNoteBox;
       if (!b) return null;
-      return { text: b.box.textContent, value: b.area.value, scope: b.scope(), status: b.status.textContent, focusIsArea: b.box.getRootNode().activeElement === b.area, shadow: b.host.shadowRoot === null ? "closed" : "open", tag: b.host.localName, attrs: b.host.getAttributeNames() };
+      const r = b.host.getBoundingClientRect();
+      return { shadow: b.host.shadowRoot === null ? "closed" : "open", tag: b.host.localName, attrs: b.host.getAttributeNames(), size: [Math.round(r.width), Math.round(r.height)], src: b.frame.src.split("#")[0] };
     } }).then((res) => (res[0] ? res[0].result : null)), tabId);
     const iconOf = (id) => ev(async (tabId) => ({
       text: await chrome.action.getBadgeText({ tabId }), color: (await chrome.action.getBadgeBackgroundColor({ tabId })).join(), title: await chrome.action.getTitle({ tabId }),
@@ -2835,8 +2852,10 @@ async function main() {
         const tab = await tabNow(tabs[0].id);
         const first = await quickNote(tab);
         assert(first && first.ok && first.mode === "inject" && first.host === "localhost", `first press: ${JSON.stringify(first)}`);
-        const b1 = await waitFor(() => boxState(tab.id), { timeout: 10000 });
-        assert(b1.shadow === "closed" && b1.attrs.join() === "style", `box host: ${JSON.stringify(b1)}`);
+        const b1 = await waitFor(async () => { const b = await boxState(page); return b && b.focusIsArea ? b : null; }, { timeout: 10000 });
+        const h1 = await holderState(tab.id);
+        assert(h1 && h1.shadow === "closed" && h1.attrs.join() === "style" && h1.src.endsWith("/app/quick-note-frame.html") && !h1.src.startsWith(ownPrefix), `holder: ${JSON.stringify(h1)}`);
+        b1.tag = h1.tag;
         assert(b1.text.includes("Quick note") && b1.text.includes("localhost") && b1.text.includes("Your note") && b1.text.includes("This site") && b1.text.includes("All sites") && b1.text.includes("Save"), `box text: ${b1.text}`);
         assert(b1.scope === "site" && b1.focusIsArea && !b1.text.includes("Open all notes"), `box start: ${JSON.stringify(b1)}`);
         const seen = await page.evaluate((t) => { const h = document.querySelector(t); return h ? { shadow: h.shadowRoot === null ? "hidden" : "visible", id: h.id, cls: h.className, text: h.textContent, kids: h.childElementCount } : null; }, b1.tag);
@@ -2851,39 +2870,39 @@ async function main() {
         assert(saved.text === "Ask Faisal about the release branch" + NL + "before merging.", `text: ${JSON.stringify(saved.text)}`);
         assert(saved.scope === "site" && saved.host === "localhost" && saved.title === tab.title && saved.createdAt === saved.updatedAt, `note: ${JSON.stringify(saved)}`);
         assert(Object.keys(saved).sort().join() === "createdAt,host,id,scope,text,title,updatedAt", `stored fields: ${Object.keys(saved).sort().join()}`);
-        await waitFor(async () => (await boxState(tab.id)) === null, { timeout: 5000 });
-        assert(await page.evaluate((t) => !document.querySelector(t), b1.tag), "the box stayed in the page after saving");
+        await waitFor(async () => (await boxState(page)) === null && (await holderState(tab.id)) === null, { timeout: 5000 });
+        assert(await page.evaluate((t) => !document.querySelector(t), b1.tag), "the holder stayed in the page after saving");
 
         const second = await quickNote(await tabNow(tab.id));
         assert(second.mode === "inject", `second press: ${JSON.stringify(second)}`);
-        const b2 = await waitFor(() => boxState(tab.id), { timeout: 10000 });
+        const b2 = await waitFor(() => boxState(page), { timeout: 10000 });
         assert(b2.text.includes("1 note for this site") && b2.text.includes("Ask Faisal about the release branch") && b2.text.includes("Add another") && b2.text.includes("Open all notes") && !b2.text.includes("for all sites"), `second box: ${b2.text}`);
         await page.keyboard.type("Renew the domain");
         await page.keyboard.press("Tab");
         await page.keyboard.press("Space");
-        const b3 = await boxState(tab.id);
+        const b3 = await boxState(page);
         assert(b3.scope === "all" && b3.value === "Renew the domain", `after Tab, Space: ${JSON.stringify({ scope: b3.scope, value: b3.value })}`);
         await page.keyboard.press("Enter");
         const everywhere = await waitFor(async () => (await notesList()).find((n) => n.scope === "all") || null, { timeout: 5000 });
         assert(everywhere.text === "Renew the domain" && everywhere.host === "" && !("title" in everywhere), `all-sites note: ${JSON.stringify(everywhere)}`);
-        await waitFor(async () => (await boxState(tab.id)) === null, { timeout: 5000 });
+        await waitFor(async () => (await boxState(page)) === null, { timeout: 5000 });
 
         await quickNote(await tabNow(tab.id));
-        const b4 = await waitFor(() => boxState(tab.id), { timeout: 10000 });
+        const b4 = await waitFor(() => boxState(page), { timeout: 10000 });
         assert(b4.text.indexOf("1 note for this site") < b4.text.indexOf("1 note for all sites") && b4.text.indexOf("1 note for all sites") > 0, `headings: ${b4.text}`);
         await page.keyboard.type("never saved");
         await page.keyboard.press("Escape");
-        await waitFor(async () => (await boxState(tab.id)) === null, { timeout: 5000 });
+        await waitFor(async () => (await boxState(page)) === null, { timeout: 5000 });
         // A script of the page cannot save through the box: it has no way in, and a made-up event is ignored.
         await quickNote(await tabNow(tab.id));
-        const b5 = await waitFor(() => boxState(tab.id), { timeout: 10000 });
-        await page.evaluate((t) => { const h = document.querySelector(t); for (const type of ["keydown", "click"]) h.dispatchEvent(new KeyboardEvent(type, { key: "Enter", bubbles: true, composed: true })); h.click(); }, b5.tag);
-        await ev((id) => chrome.scripting.executeScript({ target: { tabId: id }, func: () => { const b = globalThis.tabvaultNoteBox; b.area.value = "forged"; b.save.click(); b.area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); } }), tab.id);
+        await waitFor(() => boxState(page), { timeout: 10000 });
+        await page.evaluate((t) => { const h = document.querySelector(t); for (const type of ["keydown", "click"]) h.dispatchEvent(new KeyboardEvent(type, { key: "Enter", bubbles: true, composed: true })); h.click(); }, b1.tag);
+        await noteFrameOf(page).evaluate(() => { const a = document.getElementById("qn-text"); a.value = "forged"; document.getElementById("qn-save").click(); a.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
         await new Promise((r) => setTimeout(r, 500));
         await page.keyboard.press("Escape");
         const total = (await notesList()).length;
         assert(total === 2, `notes after Esc and the made-up events: ${total}`);
-        record("NA", "PASS", `runQuickNote on ${tab.url}: mode inject, a closed shadow root in <${b1.tag}> (the page sees no id, class, text or child); typed two lines with Shift+Enter, Enter saved ${JSON.stringify(saved.text)} for host "${saved.host}" with title "${saved.title}" and only the seven fields; the box closed itself. Second press listed "1 note for this site"; Tab then Space chose All sites, Enter saved "${everywhere.text}" with no host; third press showed both headings in order; Esc and untrusted events saved nothing (2 notes).`);
+        record("NA", "PASS", `runQuickNote on ${tab.url}: mode inject, a holder <${b1.tag}> with a closed shadow root (the page sees no id, class, text or child) of ${h1.size.join(" x ")} px whose frame is the extension's page at a per-session address; typed two lines with Shift+Enter, Enter saved ${JSON.stringify(saved.text)} for host "${saved.host}" with title "${saved.title}" and only the seven fields; the box closed itself. Second press listed "1 note for this site"; Tab then Space chose All sites, Enter saved "${everywhere.text}" with no host; third press showed both headings in order; Esc and untrusted events saved nothing (2 notes).`);
       } catch (e) {
         record("NA", "FAIL", e.message);
       } finally {
@@ -2927,14 +2946,14 @@ async function main() {
         await otherPage.bringToFront();
         const r = await quickNote(await tabNow(otherTab.id));
         assert(r.mode === "inject" && r.host === "127.0.0.1", `box on the other site: ${JSON.stringify(r)}`);
-        const ob = await waitFor(() => boxState(otherTab.id), { timeout: 10000 });
+        const ob = await waitFor(() => boxState(otherPage), { timeout: 10000 });
         assert(ob.text.includes("127.0.0.1") && ob.text.includes("1 note for all sites") && ob.text.includes("Shown everywhere") && !ob.text.includes("for this site") && !ob.text.includes("First note here"), `other site's box: ${ob.text}`);
         await otherPage.keyboard.press("Escape");
         const sitePage = await notePage("one.html?nb=site");
         await ev((id) => chrome.tabs.update(id, { active: true }), siteTab.id);
         await sitePage.bringToFront();
         await quickNote(await tabNow(siteTab.id));
-        const sb = await waitFor(() => boxState(siteTab.id), { timeout: 10000 });
+        const sb = await waitFor(() => boxState(sitePage), { timeout: 10000 });
         const order = [sb.text.indexOf("2 notes for this site"), sb.text.indexOf("Second note here"), sb.text.indexOf("First note here"), sb.text.indexOf("1 note for all sites"), sb.text.indexOf("Shown everywhere")];
         assert(order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])), `this site's box order (newest first, then all sites): ${JSON.stringify(order)} ${sb.text}`);
         await sitePage.keyboard.press("Escape");
@@ -3220,7 +3239,7 @@ async function main() {
         const requestBefore = await ev(() => chrome.storage.session.get("noteRequest").then((r) => r.noteRequest.at));
         const priv = await quickNote({ id: webTab.id, windowId: ownWindow, url: webTab.url, status: "complete", incognito: true, title: "private" });
         const requestAfter = await ev(() => chrome.storage.session.get("noteRequest").then((r) => r.noteRequest.at));
-        assert(priv.mode === "none" && requestAfter === requestBefore && (await boxState(webTab.id)) === null, `incognito: ${JSON.stringify(priv)}`);
+        assert(priv.mode === "none" && requestAfter === requestBefore && (await holderState(webTab.id)) === null, `incognito: ${JSON.stringify(priv)}`);
         record("ND", "PASS", `on chrome://version the command called sidePanel.open({windowId: ${ownWindow}}) synchronously (stub) and left a panel request with no site; the ?panel=1 page opened the box on All sites with focus in the text area and saved "${fromChrome.text}" (scope ${fromChrome.scope}); a Web Store address handed the panel its site: box scoped to ${scoped.host}, saved with title "${fromStore.title}"; sidePanel.open rejecting -> mode page ("${noPanel.reply.why}"), a dashboard tab ?note= with the box focused; executeScript rejecting -> mode page ("${refused.reply.why}"), box scoped to ${refusedHost}; on the TabVault page -> mode own, its dialog opened; an incognito tab -> mode none, no request, no box.`);
       } catch (e) {
         record("ND", "FAIL", e.message);
@@ -3337,6 +3356,202 @@ async function main() {
         if (clean) await clean.close().catch(() => {});
         fs.rmSync(CLEAN_DIR, { recursive: true, force: true });
         await clearNotes().catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // NF. The box is out of the page's reach (the review of 1.8: in the first build a page's
+    // capture listener on window saw every key typed into the box, and the page's getSelection
+    // returned the text of a shown note). With the box in a frame of the extension: a page that
+    // listens in the capture phase on window and document records nothing while a note is typed
+    // and saved; its getSelection is empty while a shown note is selected in the box; it cannot
+    // read the frame's document or address and its postMessage is ignored. A copy of the frame
+    // that the page embeds itself (no word, a guessed word, the word of a box already closed, the
+    // word of the box that is open) stays empty and every question it asks is refused; so does a
+    // copy nested in another site's frame even with a fresh word, since it never asks. A message
+    // from a script in the page's own frame (the first build's path) is not answered. A tab that
+    // moved on before the frame drew is shown its new site's notes, never the old one's.
+    // ---------------------------------------------------------------
+    if (want("NF")) {
+      let winId = null;
+      let step = "setup";
+      const extra = [];
+      try {
+        await resetUi();
+        await clearNotes();
+        const s1 = await addNote({ text: "Kept for localhost only", scope: "site", host: "localhost" });
+        const s2 = await addNote({ text: "Shown everywhere, a private line", scope: "all" });
+        assert(s1.ok && s2.ok, `seeding: ${JSON.stringify([s1, s2])}`);
+        const tabs = await makeWindow([`${BASE}/one.html?nf=1`, `${BASE}/two.html?nf=outer`]);
+        winId = tabs[0].windowId;
+        const page = await notePage("one.html?nf=1");
+        await page.bringToFront();
+        const tab = await tabNow(tabs[0].id);
+        // The page listens the way a hostile page would.
+        await page.evaluate(() => {
+          window.seenKeys = [];
+          for (const type of ["keydown", "keypress", "keyup", "beforeinput", "input", "textInput", "compositionupdate", "paste", "selectionchange"]) {
+            for (const target of [window, document]) target.addEventListener(type, (e) => window.seenKeys.push([type, String(e.key || e.data || "")]), true);
+          }
+          window.seenMessages = [];
+          window.addEventListener("message", (e) => window.seenMessages.push(String(e.origin)));
+        });
+        step = "the box opens";
+        const r = await quickNote(tab);
+        assert(r.mode === "inject", `press: ${JSON.stringify(r)}`);
+        const shown = await waitFor(async () => { const b = await boxState(page); return b && b.focusIsArea ? b : null; }, { timeout: 10000 });
+        assert(shown.text.includes("Kept for localhost only") && shown.text.includes("a private line"), `the box does not show the notes: ${shown.text}`);
+        const word = await ev((id) => chrome.scripting.executeScript({ target: { tabId: id }, func: () => new URL(globalThis.tabvaultNoteBox.frame.src).hash.slice(1) }).then((res) => res[0].result), tab.id);
+        const dynamicUrl = await ev((id) => chrome.scripting.executeScript({ target: { tabId: id }, func: () => chrome.runtime.getURL("app/quick-note-frame.html") }).then((res) => res[0].result), tab.id);
+        const staticUrl = `${ownPrefix}app/quick-note-frame.html`;
+        assert(word.length === 32, `the frame's word: ${word.length} characters`);
+
+        step = "typing and what the page sees";
+        await page.keyboard.type("my private words");
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Space");
+        const typed = await boxState(page);
+        assert(typed.value === "my private words" && typed.scope === "all", `typed into the box: ${JSON.stringify({ value: typed.value, scope: typed.scope })}`);
+        // A shown note selected inside the box: the page's selection stays empty.
+        const selectedInside = await noteFrameOf(page).evaluate(() => { const s = getSelection(); s.selectAllChildren(document.querySelector(".qn-list")); return s.toString(); });
+        assert(selectedInside.includes("a private line"), `nothing was selected inside the box: ${selectedInside}`);
+        const outside = await page.evaluate(() => {
+          const out = { selection: String(document.getSelection()) + String(window.getSelection()), frames: window.frames.length, doc: [], href: [], html: document.documentElement.outerHTML, text: document.documentElement.innerText, timings: performance.getEntries().map((e) => String(e.name)).join(" ") };
+          for (let i = 0; i < window.frames.length; i++) {
+            try { out.doc.push(String(window.frames[i].document.body.textContent)); } catch { out.doc.push("blocked"); }
+            try { out.href.push(String(window.frames[i].location.href)); } catch { out.href.push("blocked"); }
+            try { window.frames[i].postMessage({ type: "noteAdd", text: "forged by the page", scope: "all" }, "*"); } catch { /* nothing */ }
+          }
+          return out;
+        });
+        assert(outside.selection === "", `the page's getSelection returned "${outside.selection}"`);
+        // A frame inside a closed shadow root is not in window.frames: the page has no handle on it,
+        // so it can neither post to it nor send it to another address.
+        assert(outside.frames === 0 && outside.doc.length === 0, `the page has a handle on the frame: ${JSON.stringify({ frames: outside.frames, doc: outside.doc, href: outside.href })}`);
+        for (const secret of ["private", "Kept for localhost", "chrome-extension://", word]) assert(!outside.html.includes(secret) && !outside.text.includes(secret) && !outside.timings.includes(secret), `the page's own DOM or its resource timings hold "${secret}"`);
+        await new Promise((res) => setTimeout(res, 300));
+        step = "Enter on the switch saves";
+        await page.keyboard.press("Enter"); // on the switch: saves
+        const mine = await waitFor(async () => (await notesList()).find((n) => n.text === "my private words") || null, { timeout: 5000 });
+        assert(mine.scope === "all", `saved note: ${JSON.stringify(mine)}`);
+        step = "the box closes after saving";
+        await waitFor(async () => (await holderState(tab.id)) === null && !noteFrameOf(page), { timeout: 5000 });
+        const seen = await page.evaluate(() => ({ keys: window.seenKeys, messages: window.seenMessages }));
+        const heard = seen.keys.filter((k) => k[0] !== "selectionchange");
+        assert(heard.length === 0, `the page's capture listeners saw ${heard.length} events: ${JSON.stringify(heard.slice(0, 8))}`);
+        assert(seen.messages.length === 0, `the page received messages from ${JSON.stringify(seen.messages)}`);
+        assert(!(await notesList()).some((n) => n.text.includes("forged")), "the page's postMessage saved a note");
+
+        // Copies the page embeds itself. Each stays empty; each question is refused.
+        const embed = (p, src) => p.evaluate((u) => new Promise((res) => { const f = document.createElement("iframe"); f.src = u; f.addEventListener("load", () => res(true)); document.body.append(f); setTimeout(() => res(false), 4000); }), src);
+        const copiesOf = (p) => p.frames().filter((f) => f.url().includes("app/quick-note-frame.html"));
+        const probe = (f) => f.evaluate(async () => {
+          const ask = (m) => chrome.runtime.sendMessage(m).then((x) => (x === undefined ? "no answer" : x), (e) => "failed: " + e.message);
+          return {
+            body: document.body.textContent.trim(), drawn: Boolean(document.getElementById("qn-box")),
+            open: await ask({ type: "noteBoxOpen", nonce: location.hash.slice(1) }), add: await ask({ type: "noteAdd", text: "forged in a copy", scope: "all" }),
+            openAll: await ask({ type: "noteOpenAll" }), del: await ask({ type: "noteDelete", ids: ["x"] }), page: await ask({ type: "notesImport", notes: [{ id: "f1", text: "forged import", scope: "all", host: "", createdAt: 1, updatedAt: 1 }] }),
+          };
+        });
+        const refused = (x) => JSON.stringify(x) === JSON.stringify({ ok: false });
+        const countBefore = (await notesList()).length;
+        step = "copies made by the page";
+        await embed(page, dynamicUrl);
+        await embed(page, `${dynamicUrl}#${"f".repeat(32)}`);
+        await embed(page, `${dynamicUrl}#${word}`);
+        await embed(page, `${staticUrl}#${word}`);
+        await new Promise((res) => setTimeout(res, 800));
+        const copies = copiesOf(page);
+        const staticBlocked = copies.length === 3;
+        assert(copies.length === 3 || copies.length === 4, `copies that loaded: ${copies.length}`);
+        const answers = [];
+        for (const f of copies) answers.push(await probe(f));
+        for (const a of answers) {
+          assert(a.body === "" && !a.drawn, `a copy drew something: ${JSON.stringify(a)}`);
+          assert(refused(a.open) && refused(a.add) && refused(a.openAll) && a.del === "no answer" && a.page === "no answer", `a copy was answered: ${JSON.stringify(a)}`);
+        }
+        assert((await notesList()).length === countBefore, "a copy saved or imported a note");
+        assert(!context.pages().some((p) => p !== page && p.url().includes("index.html") && p !== appPage), "a copy opened the dashboard");
+
+        // The box open, and a copy that somehow holds its word: the copy is another document.
+        step = "a copy with the open box's word";
+        await quickNote(await tabNow(tab.id));
+        await waitFor(async () => { const b = await boxState(page); return b && b.focusIsArea ? b : null; }, { timeout: 10000 });
+        const liveWord = await ev((id) => chrome.scripting.executeScript({ target: { tabId: id }, func: () => new URL(globalThis.tabvaultNoteBox.frame.src).hash.slice(1) }).then((res) => res[0].result), tab.id);
+        assert(liveWord !== word, "the second box reused the first box's word");
+        await embed(page, `${dynamicUrl}#${liveWord}`);
+        await new Promise((res) => setTimeout(res, 800));
+        const withLive = [];
+        for (const f of copiesOf(page)) withLive.push(await f.evaluate(() => Boolean(document.getElementById("qn-box"))));
+        assert(withLive.filter(Boolean).length === 1, `frames that drew the box: ${JSON.stringify(withLive)}`);
+        const thief = copiesOf(page)[copiesOf(page).length - 1];
+        const stolen = await probe(thief);
+        assert(!stolen.drawn && refused(stolen.open) && refused(stolen.add), `a copy with the open box's word: ${JSON.stringify(stolen)}`);
+        await page.bringToFront();
+        await ev((id) => chrome.scripting.executeScript({ target: { tabId: id }, func: () => globalThis.tabvaultNoteBox.frame.focus() }), tab.id);
+        await page.keyboard.type("the real box still works");
+        await page.keyboard.press("Enter");
+        await waitFor(async () => (await notesList()).some((n) => n.text === "the real box still works"), { timeout: 5000 });
+        await waitFor(async () => (await holderState(tab.id)) === null, { timeout: 5000 });
+
+        // A fresh word (handed over by the harness: no page could have it) inside a copy nested in
+        // another site's frame: the copy does not even ask, and the grant stays unclaimed.
+        step = "a nested copy";
+        const outerTab = tabs[1];
+        const outerPage = await notePage("two.html?nf=outer");
+        const freshWord = await ev((id) => self.issueNoteGrant(id), outerTab.id);
+        await embed(outerPage, `${LOCAL_127}/three.html?nf=inner`);
+        const inner = await waitFor(async () => outerPage.frames().find((f) => f.url().includes("nf=inner")) || null, { timeout: 8000 });
+        await inner.evaluate((u) => new Promise((res) => { const f = document.createElement("iframe"); f.src = u; f.addEventListener("load", () => res(true)); document.body.append(f); setTimeout(() => res(false), 4000); }), `${dynamicUrl}#${freshWord}`);
+        await new Promise((res) => setTimeout(res, 1000));
+        const nested = copiesOf(outerPage);
+        assert(nested.length === 1, `nested copies: ${nested.length}`);
+        const nestedBody = await nested[0].evaluate(() => document.body.textContent.trim());
+        const grantAfter = await ev((id) => chrome.storage.session.get("noteGrants").then((g) => g.noteGrants[id]), outerTab.id);
+        assert(nestedBody === "" && grantAfter && grantAfter.documentId === null, `nested copy: body "${nestedBody}", grant ${JSON.stringify(grantAfter)}`);
+        // The frame page as a tab of its own draws nothing either.
+        const solo = await ev((u) => chrome.tabs.create({ url: u, active: false }), `${staticUrl}#${freshWord}`);
+        extra.push(solo.id);
+        const soloPage = await waitFor(async () => context.pages().find((p) => p.url().startsWith(staticUrl)) || null, { timeout: 8000 });
+        await new Promise((res) => setTimeout(res, 500));
+        assert((await soloPage.evaluate(() => document.body.textContent.trim())) === "", "the frame page drew something as a tab of its own");
+
+        // A script in the page's own frame (the first build's path) is not answered.
+        const oldPath = await ev((id) => chrome.scripting.executeScript({ target: { tabId: id }, func: () => chrome.runtime.sendMessage({ type: "noteAdd", text: "the old path", scope: "all" }).then((x) => (x === undefined ? "no answer" : JSON.stringify(x)), (e) => "failed: " + e.message) }).then((res) => res[0].result), tab.id);
+        assert(oldPath === "no answer" || oldPath.startsWith("failed"), `a content script's noteAdd was answered: ${oldPath}`);
+        assert(!(await notesList()).some((n) => n.text === "the old path" || n.text.includes("forged")), "a forged note was stored");
+
+        // The tab moved on before the frame drew: the holder is placed with a word issued while the
+        // tab was on localhost, after the tab went to 127.0.0.1. The box shows the new site.
+        step = "the tab moved on";
+        const movedWord = await ev((id) => self.issueNoteGrant(id), outerTab.id);
+        await ev(({ id, url }) => chrome.tabs.update(id, { url, active: true }), { id: outerTab.id, url: `${LOCAL_127}/one.html?nf=moved` });
+        const movedPage = await notePage("one.html?nf=moved");
+        await waitFor(async () => (await tabNow(outerTab.id)).status === "complete", { timeout: 8000 });
+        await ev(async ({ id, nonce }) => {
+          const { focusVeilTag } = await chrome.storage.local.get("focusVeilTag");
+          const target = { tabId: id, frameIds: [0] };
+          await chrome.scripting.executeScript({ target, func: (i) => { globalThis.tabvaultNoteInit = i; }, args: [{ tag: focusVeilTag + "-q", nonce }] });
+          await chrome.scripting.executeScript({ target, files: ["app/quick-note.js"] });
+        }, { id: outerTab.id, nonce: movedWord });
+        const movedBox = await waitFor(() => boxState(movedPage), { timeout: 10000 });
+        assert(movedBox.text.includes("127.0.0.1") && !movedBox.text.includes("Kept for localhost only") && !movedBox.text.includes("for this site"), `the moved tab's box: ${movedBox.text}`);
+        // And the command itself, when the tab is on another site by the time the worker looks again: nothing is placed.
+        const raced = await ev(async (t) => {
+          const real = chrome.tabs.get;
+          chrome.tabs.get = (id) => real.call(chrome.tabs, id).then((x) => ({ ...x, url: "chrome://newtab/" }));
+          try { return { reply: await self.runQuickNote(t), stubbed: chrome.tabs.get !== real }; } finally { chrome.tabs.get = real; }
+        }, await tabNow(tab.id));
+        assert(raced.stubbed && raced.reply.mode === "none" && (await holderState(tab.id)) === null, `the tab moved on under the command: ${JSON.stringify(raced)}`);
+        record("NF", "PASS", `capture listeners on window and document (keydown, keypress, keyup, beforeinput, input, paste, composition) recorded ${heard.length} events while "my private words" was typed, switched to All sites and saved; no message reached the page; the page's getSelection was "" while "${selectedInside.slice(0, 30)}..." was selected in the box; window.frames is empty (the page has no handle on the frame to read, post to or navigate), and neither the notes, the word nor a chrome-extension address is in the page's DOM or its resource timings. Page-made copies (${copies.length} loaded; the static address ${staticBlocked ? "was blocked by Chrome" : "loaded"}): all empty, noteBoxOpen, noteAdd and noteOpenAll answered {"ok":false}, a page's noteDelete and notesImport not answered, ${countBefore} notes before and after. A copy with the open box's own word: refused (another document) while the real box went on and saved. A fresh word in a copy nested inside a 127.0.0.1 frame: empty, grant unclaimed; the frame page as its own tab: empty. A content script's noteAdd: ${oldPath}. A holder placed after the tab moved to 127.0.0.1 showed that site (no localhost note); the command with the tab moved under it: mode ${raced.reply.mode}.`);
+      } catch (e) {
+        record("NF", "FAIL", `${step}: ${e.message}`);
+      } finally {
+        await clearNotes().catch(() => {});
+        for (const id of extra) await ev((tid) => chrome.tabs.remove(tid), id).catch(() => {});
+        if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
         await appPage.bringToFront().catch(() => {});
         await resetUi().catch(() => {});
       }
