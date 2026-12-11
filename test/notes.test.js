@@ -98,6 +98,55 @@ test("the title hint is one line of at most 120 characters", () => {
   assert.equal(r.note.title.includes(String.fromCharCode(10)), false);
 });
 
+// ---- whole characters, never half an emoji -------------------------------------------------------
+const EMOJI = String.fromCodePoint(0x1f600); // two UTF-16 units, one character
+const whole = (s) => Array.from(s).every((ch) => !(ch.length === 1 && ch.charCodeAt(0) >= 0xd800 && ch.charCodeAt(0) <= 0xdfff));
+
+test("a title of 119 characters followed by an emoji keeps the emoji whole", () => {
+  const title = "t".repeat(119) + EMOJI + "tail";
+  const r = N.addNote([], { text: "x", scope: "site", host: "a.com", title }, 1);
+  assert.equal(r.note.title, "t".repeat(119) + EMOJI);
+  assert.equal(Array.from(r.note.title).length, N.TITLE_MAX);
+  assert.ok(whole(r.note.title));
+  assert.equal(N.cutText(title, N.TITLE_MAX), "t".repeat(119) + EMOJI, "the request's title cut (background.js) is the same cut");
+  assert.equal(N.cleanNote({ ...r.note, title }).title, r.note.title);
+});
+
+test("a 2,000-character note ending in an emoji is saved whole, read back the same, and not added twice", async () => {
+  const text = "x".repeat(N.NOTE_MAX_CHARS - 1) + EMOJI;
+  assert.equal(text.length, N.NOTE_MAX_CHARS + 1, "2,001 UTF-16 units");
+  assert.equal(N.charCount(text), N.NOTE_MAX_CHARS);
+  const area = fakeArea();
+  const first = N.addNote(await N.readNotes(area), { text, scope: "all" }, 10);
+  assert.equal(first.error, undefined, "2,000 characters are within the limit");
+  const back = await N.writeNotes(area, first.list);
+  assert.equal(back[0].text, text);
+  assert.ok(whole(back[0].text));
+  assert.match(N.addNote([], { text: text + "y", scope: "all" }, 1).error, /this one has 2,001/);
+  // Import: the same note again, and an over-long one that must be cut at a whole character.
+  const again = N.mergeNotes(await N.readNotes(area), [{ ...back[0], id: "other-id" }]);
+  assert.equal(again.added, 0, "the same note under another id is not added twice");
+  const long = { id: "long1", text: "y".repeat(N.NOTE_MAX_CHARS - 1) + EMOJI + "zzz", scope: "all", host: "", createdAt: 5, updatedAt: 5 };
+  const one = N.mergeNotes(await N.readNotes(area), [long]);
+  assert.equal(one.added, 1);
+  const kept = one.list[one.list.length - 1];
+  assert.equal(kept.text, "y".repeat(N.NOTE_MAX_CHARS - 1) + EMOJI);
+  assert.ok(whole(kept.text));
+  const stored = await N.writeNotes(area, one.list);
+  assert.equal(stored.length, 2);
+  assert.equal(N.mergeNotes(stored, [long, { ...long, id: "long2" }]).added, 0, "a second import of the cut note adds nothing");
+});
+
+test("half an emoji in what comes in is repaired, so the stored text is always valid", () => {
+  const broken = "ab" + EMOJI.charAt(0);
+  const r = N.addNote([], { text: broken + "cd", scope: "all" }, 1);
+  assert.ok(whole(r.note.text));
+  assert.equal(r.note.text.length, 5);
+  assert.ok(whole(N.cleanNote({ id: "a", text: broken, scope: "all", createdAt: 1, updatedAt: 1 }).text));
+  assert.ok(whole(N.editNote([note()], "n1", broken, 2).list[0].text));
+  assert.equal(N.cutText(null, 5), "");
+});
+
 test("editNote changes the text and updatedAt only; refuses an unknown id and a bad text", () => {
   const list = [note({ id: "a" }), note({ id: "b", text: "two" })];
   const r = N.editNote(list, "b", " new text ", 9000);

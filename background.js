@@ -1184,7 +1184,7 @@ function notesChange(change) {
 function noteRequest(target, t, tab) {
   const req = {
     at: Date.now(), kind: "write", target, host: t.host,
-    title: t.host && tab && typeof tab.title === "string" ? tab.title.slice(0, TV.TITLE_MAX) : "",
+    title: t.host && tab && typeof tab.title === "string" ? TV.cutText(tab.title, TV.TITLE_MAX) : "",
     windowId: tab && typeof tab.windowId === "number" ? tab.windowId : null,
     tabId: tab && typeof tab.id === "number" ? tab.id : null,
   };
