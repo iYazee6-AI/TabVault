@@ -1,4 +1,4 @@
-importScripts("lib/session.js", "lib/snapshots.js", "lib/settings.js", "lib/snapstore.js", "lib/badge.js", "lib/discard-rule.js", "lib/recent.js", "lib/save-close.js", "lib/shelves.js", "lib/focus.js", "lib/bookmarks.js", "lib/dedupe.js", "lib/snooze.js", "lib/group-rules.js", "lib/tidy.js");
+importScripts("lib/session.js", "lib/snapshots.js", "lib/settings.js", "lib/snapstore.js", "lib/badge.js", "lib/discard-rule.js", "lib/recent.js", "lib/save-close.js", "lib/shelves.js", "lib/focus.js", "lib/bookmarks.js", "lib/dedupe.js", "lib/snooze.js", "lib/group-rules.js", "lib/tidy.js", "lib/notes.js");
 
 const PAGE_URL = chrome.runtime.getURL("app/index.html");
 const OWN_PREFIX = chrome.runtime.getURL("");
@@ -69,6 +69,8 @@ chrome.commands.onCommand.addListener((command, tab) => {
   if (command === "open-tabvault") openPage().catch(() => {});
   if (command === "focus-window") runFocusCommand(tab && typeof tab.windowId === "number" ? tab.windowId : undefined).catch((e) => console.warn("TabVault focus failed", e));
   if (command === "open-side-panel") openPanelIn(tab && tab.windowId);
+  // Quick note (1.8): runQuickNote decides where the box goes before it awaits anything.
+  if (command === "quick-note") runQuickNote(tab).catch((e) => console.warn("TabVault quick note failed", e));
 });
 if (chrome.sidePanel) {
   chrome.sidePanel.setOptions({ path: "app/index.html?panel=1", enabled: true }).catch(() => {});
@@ -1148,6 +1150,196 @@ wireTidyNotifications();
 chrome.permissions.onAdded.addListener(() => wireTidyNotifications());
 tidyCheck().catch(() => {});
 
+// ---- quick notes (1.8) ------------------------------------------------------------------------
+// Short notes the user types, for one site (its host name) or for all sites (lib/notes.js). The
+// list lives in storage.local "notes"; every write goes through notesWrite and is read back, and
+// the pages and the injected box only read or ask. The shortcut (the quick-note command, which
+// grants activeTab for that tab) puts one packaged script, app/quick-note.js, into the page in
+// front; where Chrome does not allow that, the side panel or the dashboard shows the box instead.
+// Nothing is read from any page: the site and the title come from chrome.tabs.
+const NOTE_FILE = "app/quick-note.js";
+const NOTE_REQUEST_KEY = "noteRequest";
+let notesQueue = Promise.resolve();
+function notesWrite(fn) {
+  const run = notesQueue.then(fn);
+  notesQueue = run.catch(() => {});
+  return run;
+}
+// change(list) returns { list, ...what the caller wants to know } or { error }. The new list is
+// written and read back (lib/notes.js writeNotes) before the reply says ok.
+function notesChange(change) {
+  return notesWrite(async () => {
+    const area = chrome.storage.local;
+    const r = change(await TV.readNotes(area));
+    if (!r || r.error) return { ok: false, error: (r && r.error) || "nothing to change" };
+    const { list, ...rest } = r;
+    const back = await TV.writeNotes(area, list);
+    return { ok: true, ...rest, count: back.length };
+  });
+}
+
+// What a TabVault page is asked to do next, in storage.session: open the note box (kind "write":
+// in the side panel of a window, in a new dashboard tab, or in the TabVault page in front) or show
+// the Notes section (kind "show"). A page acts on a request once, and only while it is fresh.
+function noteRequest(target, t, tab) {
+  const req = {
+    at: Date.now(), kind: "write", target, host: t.host,
+    title: t.host && tab && typeof tab.title === "string" ? tab.title.slice(0, TV.TITLE_MAX) : "",
+    windowId: tab && typeof tab.windowId === "number" ? tab.windowId : null,
+    tabId: tab && typeof tab.id === "number" ? tab.id : null,
+  };
+  return { req, stored: chrome.storage.session.set({ [NOTE_REQUEST_KEY]: req }).catch(() => {}) };
+}
+// The last fallback: the dashboard in a new tab with the box open. It needs no user gesture.
+async function openNotePage(t, tab, why) {
+  const { req, stored } = noteRequest("page", t, tab);
+  await stored;
+  const props = { url: PAGE_URL + "?note=" + req.at, active: true };
+  if (req.windowId !== null) props.windowId = req.windowId;
+  await chrome.tabs.create(props).catch(() => chrome.tabs.create({ url: props.url }));
+  return { ok: true, mode: "page", why: why || "" };
+}
+async function injectNoteBox(tab, t) {
+  const [veil, settings, list] = await Promise.all([getVeilTag(), getSettings(), TV.readNotes(chrome.storage.local)]);
+  const mine = TV.notesFor(list, t.host);
+  const now = Date.now();
+  const view = (n) => ({ text: n.text, when: TV.noteDateText(n.createdAt, now) });
+  const init = {
+    // The box's element name: the install's random name with a suffix, never an id a page could look for.
+    tag: veil + "-q", host: t.host, theme: settings.theme, maxChars: TV.NOTE_MAX_CHARS,
+    site: mine.site.slice(0, 50).map(view), all: mine.all.slice(0, 50).map(view),
+    siteHeading: TV.headingFor(mine.site.length, "site"), allHeading: TV.headingFor(mine.all.length, "all"),
+  };
+  // The data goes into this extension's isolated world first; the page never sees it.
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: (i) => { globalThis.tabvaultNoteInit = i; }, args: [init] });
+  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: [NOTE_FILE] });
+  return { ok: true, mode: "inject", host: t.host };
+}
+// The command. Everything before the first await is decided from the tab Chrome handed over
+// (lib/notes.js quickNoteTarget), because chrome.sidePanel.open must be called inside the
+// command's gesture. The e2e harness calls it as self.runQuickNote (Playwright cannot press a
+// browser command); the reply names what was done.
+function runQuickNote(tab) {
+  const t = TV.quickNoteTarget(tab, OWN_PREFIX);
+  if (t.mode === "none") return Promise.resolve({ ok: true, mode: "none" });
+  if (t.mode === "own") {
+    return noteRequest("own", t, tab).stored.then(() => ({ ok: true, mode: "own" }));
+  }
+  if (t.mode === "panel" && chrome.sidePanel && chrome.sidePanel.open) {
+    noteRequest("panel", t, tab);
+    return chrome.sidePanel.open({ windowId: tab.windowId }).then(
+      () => ({ ok: true, mode: "panel", host: t.host }),
+      (e) => openNotePage(t, tab, "the side panel did not open: " + String((e && e.message) || e)));
+  }
+  if (t.mode !== "inject") return openNotePage(t, tab, "no side panel to open here");
+  // A PDF viewer, a file page without access, an error page: Chrome refuses the script, and by
+  // then the gesture is spent, so the dashboard opens with the box.
+  return injectNoteBox(tab, t).catch((e) => openNotePage(t, tab, "the page refused the box: " + String((e && e.message) || e)));
+}
+self.runQuickNote = runQuickNote;
+
+async function showNotes() {
+  await chrome.storage.session.set({ [NOTE_REQUEST_KEY]: { at: Date.now(), kind: "show" } }).catch(() => {});
+  await openPage();
+  return { ok: true };
+}
+// The injected box may ask two things: save this text (for this site or for all sites), and open
+// the dashboard's Notes. The site and the title are what Chrome says about the sending tab, never
+// what the message says; the reply carries nothing but ok or the reason.
+async function noteBoxMessage(msg, sender) {
+  const tab = sender.tab;
+  if (tab.incognito) return { ok: false, error: "Notes are not kept in private windows." };
+  if (msg.type === "noteOpenAll") return showNotes();
+  const scope = msg.scope === "all" ? "all" : "site";
+  const r = await notesChange((list) => TV.addNote(list, { text: msg.text, scope, host: TV.noteHost(tab.url), title: tab.title }));
+  return r.ok ? { ok: true } : { ok: false, error: r.error };
+}
+
+// The notes count on the toolbar icon, for one tab at a time: on a tab whose site has notes that
+// tab's badge shows how many (its own colours and tooltip); every other tab keeps the global badge
+// above (the tab count, or Focus mode's dot, which wins everywhere while focus is on). Chrome
+// drops a tab's own badge when it navigates, so it is set again on every address change, load and
+// activation; a tab whose site has no notes (any more) gets the global look back. lib/notes.js
+// noteBadge decides. noteBadged: the tab ids that carry the override (memory only; the first
+// pass after a worker start therefore resets every tab).
+const noteBadged = new Set();
+async function noteBadgeContext() {
+  const [settings, focus, notes] = await Promise.all([getSettings(), getFocus(), TV.readNotes(chrome.storage.local).catch(() => [])]);
+  return { settings, focus, notes };
+}
+async function applyNoteBadge(tab, ctx, force = false) {
+  if (!tab || typeof tab.id !== "number") return null;
+  const tabId = tab.id;
+  const b = TV.noteBadge({ tab, notes: ctx.notes, show: ctx.settings.notesBadge, focusOn: ctx.focus.on });
+  try {
+    if (b) {
+      await chrome.action.setBadgeText({ tabId, text: b.text });
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: TV.NOTE_BADGE_COLOR });
+      if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ tabId, color: TV.NOTE_BADGE_TEXT_COLOR });
+      await chrome.action.setTitle({ tabId, title: b.title });
+      noteBadged.add(tabId);
+    } else if (force || noteBadged.has(tabId)) {
+      noteBadged.delete(tabId);
+      // No text for the tab: Chrome falls back to the global badge text.
+      await chrome.action.setBadgeText({ tabId });
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: TV.BADGE_COLOR });
+      if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ tabId, color: TV.BADGE_TEXT_COLOR });
+      await chrome.action.setTitle({ tabId, title: TV.actionBehavior(ctx.settings).title });
+    }
+  } catch {
+    noteBadged.delete(tabId); // the tab closed meanwhile
+  }
+  return b;
+}
+// One tab, a moment after its event: a burst of events for a tab ends in one update, and this path
+// never waits behind the global badge's 2-second gate.
+const noteBadgeTimers = new Map();
+function scheduleNoteBadge(tabId) {
+  if (typeof tabId !== "number" || noteBadgeTimers.has(tabId)) return;
+  noteBadgeTimers.set(tabId, setTimeout(() => {
+    noteBadgeTimers.delete(tabId);
+    refreshNoteBadge(tabId).catch((e) => console.warn("TabVault notes badge failed", e));
+  }, 120));
+}
+async function refreshNoteBadge(tabId) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) { noteBadged.delete(tabId); return null; }
+  return applyNoteBadge(tab, await noteBadgeContext());
+}
+// Every tab: after a note changed, a setting changed, the focus went on or off, and at worker
+// start. One pass at a time; a request during a pass makes one more pass. force: also reset the
+// tabs that are not known to carry the override (the first pass, and after a settings change,
+// since a reset tab holds the toolbar title of that moment).
+let noteSweepRunning = null;
+let noteSweepWanted = false;
+let noteSweepForce = true;
+function sweepNoteBadges(force = false) {
+  noteSweepForce = noteSweepForce || force;
+  if (noteSweepRunning) { noteSweepWanted = true; return noteSweepRunning; }
+  noteSweepRunning = (async () => {
+    do {
+      noteSweepWanted = false;
+      const forced = noteSweepForce;
+      noteSweepForce = false;
+      const [ctx, tabs] = await Promise.all([noteBadgeContext(), chrome.tabs.query({})]);
+      for (const tab of tabs) await applyNoteBadge(tab, ctx, forced);
+    } while (noteSweepWanted);
+  })().finally(() => { noteSweepRunning = null; });
+  return noteSweepRunning;
+}
+self.sweepNoteBadges = sweepNoteBadges;
+const sweepNotesQuietly = (force) => { sweepNoteBadges(force).catch((e) => console.warn("TabVault notes badge failed", e)); };
+chrome.tabs.onActivated.addListener(({ tabId }) => scheduleNoteBadge(tabId));
+chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.url || info.status) scheduleNoteBadge(tabId); });
+chrome.tabs.onReplaced.addListener((added, removed) => { noteBadged.delete(removed); scheduleNoteBadge(added); });
+chrome.tabs.onRemoved.addListener((tabId) => { noteBadged.delete(tabId); });
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[TV.NOTES_KEY]) sweepNotesQuietly(false);
+  if (area === "local" && changes.settings) sweepNotesQuietly(true);
+  if (area === "session" && changes[TV.FOCUS_KEY]) sweepNotesQuietly(false);
+});
+sweepNotesQuietly(false);
+
 // ---- messages from the page ------------------------------------------------
 function safeRespond(sendResponse, payload) { try { sendResponse(payload); } catch { /* page closed */ } }
 
@@ -1159,6 +1351,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   const fromPage = sender && sender.id === chrome.runtime.id && typeof sender.url === "string" && sender.url.startsWith(OWN_PREFIX);
+  // The quick-note box (app/quick-note.js, injected by this worker into the top frame of a web
+  // page) asks for two things only: save a note, open the Notes section.
+  if (!fromPage && (msg.type === "noteAdd" || msg.type === "noteOpenAll") && sender && sender.id === chrome.runtime.id && sender.tab && sender.frameId === 0) {
+    noteBoxMessage(msg, sender).then((r) => safeRespond(sendResponse, r), (e) => safeRespond(sendResponse, { ok: false, error: String((e && e.message) || e) }));
+    return true;
+  }
   if (!fromPage) return;
   const reply = (p) => safeRespond(sendResponse, p);
   const fail = (e) => reply({ ok: false, error: String((e && e.message) || e) });
@@ -1210,6 +1408,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case "focusToggle": runFocusCommand(msg.windowId).then(reply, fail); return true;
     case "focusStart": startFocus(msg.windowId, msg.mode === "minimize" ? "minimize" : "veil").then(reply, fail); return true;
     case "focusLift": liftFocus().then(reply, fail); return true;
+    case "noteAdd": notesChange((list) => TV.addNote(list, { text: msg.text, scope: msg.scope, host: msg.host, title: msg.title })).then(reply, fail); return true;
+    case "noteEdit": notesChange((list) => TV.editNote(list, String(msg.id), msg.text)).then(reply, fail); return true;
+    case "noteDelete": notesChange((list) => TV.removeNotes(list, msg.ids)).then(reply, fail); return true;
+    case "noteRestore": notesChange((list) => TV.restoreNotes(list, msg.notes)).then(reply, fail); return true;
+    case "notesImport": notesChange((list) => TV.mergeNotes(list, msg.notes)).then(reply, fail); return true;
     case "recentRemove":
       recentWrite(async () => {
         const { [TV.RECENT_KEY]: current = [] } = await chrome.storage.local.get(TV.RECENT_KEY);

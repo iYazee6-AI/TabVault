@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
   "name": "TabVault: Open-Source Tab Manager",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "minimum_chrome_version": "123",
   "homepage_url": "https://github.com/iYazee6-AI/TabVault",
   "description": "Every window and tab in one page or the side panel. Search, group, dedupe, unload idle tabs, reopen closed tabs, keep snapshots.",
-  "permissions": ["tabs", "tabGroups", "storage", "unlimitedStorage", "alarms", "sidePanel", "contextMenus", "scripting"],
+  "permissions": ["tabs", "tabGroups", "storage", "unlimitedStorage", "alarms", "sidePanel", "contextMenus", "scripting", "activeTab"],
   "optional_permissions": ["bookmarks", "notifications"],
   "optional_host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js" },
@@ -22,6 +22,10 @@
     "focus-window": {
       "suggested_key": { "default": "Alt+Shift+F" },
       "description": "Focus this window: veil every other window (again to lift)"
+    },
+    "quick-note": {
+      "suggested_key": { "default": "Alt+Shift+N" },
+      "description": "Quick note for the site you are on"
     }
   },
   "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
