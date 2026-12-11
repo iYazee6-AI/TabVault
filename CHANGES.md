@@ -3,6 +3,43 @@
 TabVault's releases, newest first, written for the person who uses it. The
 decision log with the details is `docs/HISTORY.md`.
 
+## 1.8.0 — 2026-12-11 "Quick note"
+
+A place to leave yourself a note about a site, without leaving the page.
+
+- **Quick note.** Press **Alt+Shift+N** on any web page: a small box opens
+  at the top right. Type, press Enter, done. The note is kept for that
+  whole site (for example everything on github.com); the switch beside
+  Save keeps it for **All sites** instead (Tab, then Space). Shift+Enter
+  starts a new line, Esc closes the box.
+- **It is there when you come back.** On a site that has notes, the
+  TabVault icon shows how many, on a dark plate with amber digits so you
+  can tell it from the tab count; point at it and it says "2 notes for
+  github.com". Press the shortcut again and the box lists them above the
+  text area, newest first, with your all-sites notes under their own
+  heading. Every other tab keeps the badge it had. One switch in Settings
+  turns the notes count off.
+- **Notes on the TabVault page.** A new **Notes** section under Snoozed,
+  grouped by site with All sites first: Open site, Edit, Delete (with
+  Undo for ten seconds). The search box now finds notes too, by their text
+  or their site. **New note** is in the section and in the ⋯ menu.
+- **On pages Chrome protects** (its settings pages, the Web Store) or a
+  page still loading, the box opens in the side panel instead; if the page
+  refuses it (a PDF), TabVault opens its own page with the box ready.
+- **Backed up with the rest.** The JSON export of this session carries your
+  notes, and Import offers to add the ones you do not have yet.
+- **What it touches.** The shortcut is the only thing that puts the box on
+  a page, and the box reads nothing from it. A note holds what you typed,
+  the site's name, the page's title when you wrote it, and the dates;
+  never the page's address or anything on the page. No install warning: the
+  new permission (`activeTab`) only lets TabVault draw the box on the tab
+  you pressed the shortcut on. Nothing in private (incognito) windows.
+- Limits: 2,000 characters a note, 500 notes.
+
+Not in this version: notes for one exact page, reminders, tags, sync
+between devices, a note pinned on the page, notes shown without the
+shortcut.
+
 ## 1.7.0 — 2026-11-19 "Tidy"
 
 Three ways for the browser to tidy itself, and nothing is ever lost.

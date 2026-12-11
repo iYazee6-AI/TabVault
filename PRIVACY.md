@@ -1,6 +1,6 @@
 # TabVault Privacy Policy
 
-Effective date: 2026-11-20
+Effective date: 2026-12-11
 
 TabVault is a browser extension that shows every window and tab you have open
 in one page, and keeps local snapshots of your session so you can get it back.
@@ -32,7 +32,7 @@ TabVault stores, on your device only:
 - **Your settings** — appearance (theme), density, whether URLs are shown under titles, the
   snapshot debounce in seconds, how many snapshots to keep, whether duplicate
   finding ignores the URL `#hash`, whether restored tabs load lazily, what the
-  icon badge counts, the idle-tab setting (on or off, the idle time, whether
+  icon badge counts, whether the icon shows a site's notes count, the idle-tab setting (on or off, the idle time, whether
   pinned tabs are spared) and your idle rules (for each: the site pattern you
   typed, the idle time, the action — unload, shelve to a named shelf, or
   never — whether it is on, and whether its dry run was shown).
@@ -63,6 +63,14 @@ TabVault stores, on your device only:
   deleted. For each bookmark TabVault moves into the Deleted folder, it keeps
   where it came from (its folder and position) so it can be put back. The
   ids of the Deleted and TabVault folders are kept too.
+- **Quick notes** (1.8, only the notes you write) — for each note: the text
+  you typed into TabVault's note box; whether it is for one site or for all
+  sites; for a site note the site's host name (for example `github.com`,
+  never the address of the page) and, when you wrote it from that site, the
+  title of the tab at that moment; and when it was written and last changed. Kept in your
+  browser's local extension storage until you delete the note; at most 500
+  notes. They are also written into the JSON export of your session, when
+  you make one.
 - **Window names** — any names you type for your windows. They are kept until
   the browser next starts and are also saved inside snapshots and exports.
 
@@ -73,6 +81,26 @@ whatever the pages you have open happen to be.
 
 - TabVault never reads the **content** of any web page. It can see the
   address, title and favicon of a tab, and nothing inside it.
+- Two features put something of TabVault's on a page, each one packaged
+  script that draws and reads nothing: Focus mode's veil and Quick note's
+  box, described next. Nothing else in TabVault touches a page.
+- **Quick note** (1.8, only when you press its shortcut, Alt+Shift+N by
+  default) draws a small box at the top right of the page you are on, so
+  you can type a note. Pressing the shortcut is what lets TabVault do that,
+  on that one tab, through Chrome's `activeTab` permission; it happens at no
+  other time, on no other tab, and it needs no access to your pages
+  otherwise. The box's script is a file inside the extension. It reads
+  nothing from the page: not its text, its forms, what you selected, its
+  cookies or its address. The page's own scripts cannot reach into the box.
+  The box shows the notes you already wrote for that site and for all
+  sites, and sends TabVault only what you type into it, whether the note is
+  for this site or all sites, and your click on "Open all notes"; TabVault takes the site's name and the tab's title from
+  Chrome's tab list, as it does for every tab. To show how many notes a
+  site has, TabVault looks only at the address of each tab, which it
+  already sees. Where Chrome does not allow the box (its own pages, the Web
+  Store, the PDF viewer), nothing is put on the page: the box opens in
+  TabVault's side panel or on its own page. The shortcut does nothing in an
+  incognito window.
 - **Focus mode** (1.4, only when you turn it on) draws a veil, a blurred
   overlay with a "Click to lift" pill, on top of the tabs in your other
   windows. For that it asks you, the first time, for Chrome's optional
@@ -87,8 +115,10 @@ whatever the pages you have open happen to be.
   If you chose the minimise fallback, that choice is kept in
   `chrome.storage.local`. You can withdraw the permission at any time at
   `chrome://extensions` → TabVault → Site access.
-- It never captures what you type, your cookies, your passwords, or your
-  browsing history, and it reads your bookmarks only while **Bookmarks** is on
+- It never captures what you type into a web page, your cookies, your
+  passwords, or your browsing history (the only typing it keeps is what you
+  type into its own boxes: a quick note, a name, a rule), and it reads your
+  bookmarks only while **Bookmarks** is on
   (1.6): to search them, find duplicates, back them up and export them, all
   in the page or the extension's own storage on your device. It changes them
   only when you ask: saving tabs creates a folder, and removing a bookmark
@@ -135,7 +165,8 @@ file of your bookmarks to your download location, the same way.
 If you use **Export**, a JSON or Markdown file containing the session,
 selection, snapshot or shelf you chose is written to the download location
 you pick, or the same text is put on your clipboard when you click **Copy to
-clipboard**. That file is yours and under your control. **Import** reads a
+clipboard**. The JSON file of your session also holds your group rules and
+your quick notes. That file is yours and under your control. **Import** reads a
 file you select, or text you paste, and nothing else; links that are not web
 pages are skipped.
 
@@ -146,6 +177,8 @@ pages are skipped.
 - Automatic snapshots beyond the number you choose in Settings (20 by default)
   are deleted oldest first. Snapshots you mark **Keep** are never rotated out.
 - Shelves are kept until you remove a tab from them or delete the shelf.
+- Quick notes are kept until you delete them (**Delete** on a note in the
+  Notes section; **Undo** brings it back for ten seconds).
 - You can delete data at any time: **Delete** on a snapshot removes that
   snapshot, × or **Open and remove** on a shelved tab removes it, **Delete**
   on a shelf removes the shelf, and uninstalling the extension removes all of
@@ -180,6 +213,17 @@ pages are skipped.
   the TabVault page.
 - **sidePanel**: to show the same TabVault page in Chrome's side panel when
   you open it there. It grants no access to any website.
+- **activeTab** (1.8): lets TabVault draw the quick-note box on the one tab
+  you are on, at the moment you press the Quick note shortcut, and at no
+  other time. It shows no warning at install and gives no standing access to
+  any website; the access ends when that tab goes to another site or closes.
+- **scripting**: the means by which the two packaged scripts above are put
+  on a page: Quick note's box on the shortcut (under `activeTab`), and Focus
+  mode's veil (only after you grant Focus mode's optional permission). It
+  reaches no page by itself.
+- **contextMenus**: three items in the right-click menu of TabVault's own
+  toolbar icon (open the side panel, open the full page, Focus mode). It
+  adds nothing to any web page's menu.
 - **bookmarks** (optional, 1.6): asked for only when you turn **Bookmarks** on
   in Settings, and given back when you turn it off. With it TabVault reads
   your bookmarks (to search them, list duplicates, back them up and export
@@ -189,9 +233,11 @@ pages are skipped.
   bookmarks".
 
 TabVault requests no access to websites at install (no required host
-permissions). Its optional permissions, access to your pages for Focus
-mode, `bookmarks` and `notifications`, are asked for only when you turn on
-the feature that needs them, and can be withdrawn at `chrome://extensions`.
+permissions). `activeTab` is not such an access: it works only on the tab
+you are on, only when you press the Quick note shortcut. Its optional
+permissions, access to your pages for Focus mode, `bookmarks` and
+`notifications`, are asked for only when you turn on the feature that needs
+them, and can be withdrawn at `chrome://extensions`.
 
 ## Incognito
 
@@ -204,7 +250,9 @@ touches an incognito window (no veil is drawn on an incognito page and the
 minimise fallback never minimises an incognito window); snooze and the
 weekly tidy skip incognito tabs entirely, so nothing of one is stored in the
 snoozed list or in anything the tidy keeps or closes into the vault; and
-group rules and idle rules never move, unload or close an incognito tab.
+group rules and idle rules never move, unload or close an incognito tab; and
+the Quick note shortcut does nothing in an incognito window: no box is
+drawn, no note is stored, and no notes count is shown on its tabs.
 
 ## Children
 

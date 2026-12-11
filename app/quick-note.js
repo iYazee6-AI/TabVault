@@ -34,8 +34,8 @@
     return node;
   };
   // A focus ring drawn by hand: there is no stylesheet here to hold a :focus rule.
-  const ring = (node, offset = "1px") => {
-    node.addEventListener("focus", () => set(node, { outline: `2px solid ${C.p}`, "outline-offset": offset }));
+  const ring = (node, offset = "1px", color = C.p) => {
+    node.addEventListener("focus", () => set(node, { outline: `2px solid ${color}`, "outline-offset": offset }));
     node.addEventListener("blur", () => set(node, { outline: "none" }));
     return node;
   };
@@ -101,7 +101,7 @@
     const b = make("button", { padding: "7px 12px", border: "0", cursor: "pointer", font: `400 13px/1.3 ${SANS}` }, text);
     b.type = "button";
     b.setAttribute("role", "radio");
-    ring(b, "-2px");
+    ring(b, "-3px", C.t); // the page ink: it shows on the amber of the chosen side too
     b.addEventListener("click", (e) => { if (e.isTrusted) choose(value, false); });
     return b;
   };

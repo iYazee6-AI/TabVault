@@ -2,6 +2,16 @@
 
 Written 2026-11-19 for the owner. The store shows **1.4.1.4**. 1.5.0 and 1.6.0 are tagged and zipped but were never uploaded; 1.7.0 "Tidy" is built on branch `feat/tidy-1.7` and waits for Naqid's review and its tag.
 
+## 1.8.0 "Quick note" (added 2026-12-11; built on `feat/quick-note-1.8`, not reviewed, not tagged)
+
+When 1.8.0 has been reviewed and tagged it replaces 1.7.0 as the zip to upload (it holds everything below). It adds one required permission, `activeTab`, which shows **no warning**: nothing is asked at install or at the update. What to paste and the store-form text for `activeTab` are in section 19 of `docs/store/listing.md`. Five more lines to tick in real Chrome first:
+
+11. [ ] `chrome://extensions/shortcuts`: "Quick note for the site you are on" is bound to Alt+Shift+N.
+12. [ ] On a normal web page press Alt+Shift+N: the box opens at the top right with no prompt. Type a note, Enter: it closes. The TabVault icon on that tab now shows 1 on a dark plate; another site's tab still shows the tab count. Point at the icon: "1 note for <site>".
+13. [ ] Press Alt+Shift+N again on that site: the note is listed above the text area. Tab, Space, type, Enter: a note for all sites. On another site the shortcut shows it under "1 note for all sites".
+14. [ ] On `chrome://extensions` and on the Chrome Web Store press Alt+Shift+N: the side panel opens with the note box. On a PDF tab: the TabVault page opens in a new tab with the box.
+15. [ ] TabVault page: the Notes section lists them by site; Edit, Delete then Undo, the search box finds a note. ⋯, Export, Download JSON; ⋯, Import that file, press Add notes: "Every note in this file is already there". About shows 1.8.0.
+
 ## Which zip
 
 Upload **only the newest**, once you have tried it: `dist/tabvault-1.7.0.zip` (rebuilt from the `v1.7.0` tag after the review; check its SHA-256 against the listing, section 18). It already holds everything in 1.5.0 (the toolbar button can open the side panel) and 1.6.0 (bookmarks). Every upload is a review round of its own, so three uploads would mean three waits; one upload means one. Skip the 1.5.0 and 1.6.0 zips.
