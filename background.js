@@ -1153,10 +1153,12 @@ tidyCheck().catch(() => {});
 // ---- quick notes (1.8) ------------------------------------------------------------------------
 // Short notes the user types, for one site (its host name) or for all sites (lib/notes.js). The
 // list lives in storage.local "notes"; every write goes through notesWrite and is read back, and
-// the pages and the injected box only read or ask. The shortcut (the quick-note command, which
-// grants activeTab for that tab) puts one packaged script, app/quick-note.js, into the page in
-// front; where Chrome does not allow that, the side panel or the dashboard shows the box instead.
-// Nothing is read from any page: the site and the title come from chrome.tabs.
+// the pages and the box only read or ask. The shortcut (the quick-note command, which grants
+// activeTab for that tab) puts one packaged script, app/quick-note.js, into the page in front;
+// it places a frame whose content is a page of the extension, app/quick-note-frame.html, and the
+// box lives in that frame, where the page's scripts cannot read it. Where Chrome does not allow
+// the script, the side panel or the dashboard shows the box instead. Nothing is read from any
+// page: the site and the title come from chrome.tabs.
 const NOTE_FILE = "app/quick-note.js";
 const NOTE_REQUEST_KEY = "noteRequest";
 let notesQueue = Promise.resolve();
@@ -1199,20 +1201,69 @@ async function openNotePage(t, tab, why) {
   await chrome.tabs.create(props).catch(() => chrome.tabs.create({ url: props.url }));
   return { ok: true, mode: "page", why: why || "" };
 }
+// The grants the command issues, one per tab, in storage.session (the worker may be restarted
+// while a note is being written): { nonce, at, documentId }. lib/notes.js noteGrantAllows decides.
+const NOTE_GRANTS_KEY = "noteGrants";
+let grantQueue = Promise.resolve();
+function grantWrite(fn) {
+  const run = grantQueue.then(fn);
+  grantQueue = run.catch(() => {});
+  return run;
+}
+async function readNoteGrants() {
+  const r = await chrome.storage.session.get(NOTE_GRANTS_KEY).catch(() => ({}));
+  const g = r[NOTE_GRANTS_KEY];
+  return g && typeof g === "object" ? g : {};
+}
+function issueNoteGrant(tabId) {
+  return grantWrite(async () => {
+    const grants = await readNoteGrants();
+    const now = Date.now();
+    for (const [id, g] of Object.entries(grants)) if (!g || now - g.at > TV.NOTE_GRANT_KEEP_MS) delete grants[id];
+    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    grants[tabId] = TV.newNoteGrant(nonce, now);
+    await chrome.storage.session.set({ [NOTE_GRANTS_KEY]: grants });
+    return nonce;
+  });
+}
+function dropNoteGrant(tabId) {
+  return grantWrite(async () => {
+    const grants = await readNoteGrants();
+    if (!Object.prototype.hasOwnProperty.call(grants, String(tabId))) return;
+    delete grants[tabId];
+    await chrome.storage.session.set({ [NOTE_GRANTS_KEY]: grants });
+  }).catch(() => {});
+}
+// Does this frame hold the grant for its tab? The first "open" with the right word binds the grant
+// to that document; from then on only that document passes.
+function checkNoteGrant(sender, msg, what) {
+  return grantWrite(async () => {
+    const grants = await readNoteGrants();
+    const g = grants[sender.tab.id];
+    if (!TV.noteGrantAllows(g, { nonce: msg.nonce, documentId: sender.documentId, now: Date.now() }, what)) return false;
+    if (!g.documentId) {
+      g.documentId = sender.documentId;
+      await chrome.storage.session.set({ [NOTE_GRANTS_KEY]: grants });
+    }
+    return true;
+  });
+}
+self.issueNoteGrant = issueNoteGrant; // the e2e harness plays a page that somehow holds a fresh word
+chrome.tabs.onRemoved.addListener((tabId) => { dropNoteGrant(tabId); });
+
 async function injectNoteBox(tab, t) {
-  const [veil, settings, list] = await Promise.all([getVeilTag(), getSettings(), TV.readNotes(chrome.storage.local)]);
-  const mine = TV.notesFor(list, t.host);
-  const now = Date.now();
-  const view = (n) => ({ text: n.text, when: TV.noteDateText(n.createdAt, now) });
-  const init = {
-    // The box's element name: the install's random name with a suffix, never an id a page could look for.
-    tag: veil + "-q", host: t.host, theme: settings.theme, maxChars: TV.NOTE_MAX_CHARS,
-    site: mine.site.slice(0, 50).map(view), all: mine.all.slice(0, 50).map(view),
-    siteHeading: TV.headingFor(mine.site.length, "site"), allHeading: TV.headingFor(mine.all.length, "all"),
-  };
-  // The data goes into this extension's isolated world first; the page never sees it.
-  await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: (i) => { globalThis.tabvaultNoteInit = i; }, args: [init] });
-  await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: [NOTE_FILE] });
+  const veil = await getVeilTag();
+  // The holder's element name: the install's random name with a suffix, never an id a page could
+  // look for. The word lets the frame it places claim this tab's grant, once.
+  const init = { tag: veil + "-q", nonce: await issueNoteGrant(tab.id) };
+  try {
+    // Into this extension's isolated world first; the page never sees it.
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: (i) => { globalThis.tabvaultNoteInit = i; }, args: [init] });
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: [NOTE_FILE] });
+  } catch (e) {
+    await dropNoteGrant(tab.id);
+    throw e;
+  }
   return { ok: true, mode: "inject", host: t.host };
 }
 // The command. Everything before the first await is decided from the tab Chrome handed over
@@ -1243,16 +1294,42 @@ async function showNotes() {
   await openPage();
   return { ok: true };
 }
-// The injected box may ask two things: save this text (for this site or for all sites), and open
-// the dashboard's Notes. The site and the title are what Chrome says about the sending tab, never
-// what the message says; the reply carries nothing but ok or the reason.
-async function noteBoxMessage(msg, sender) {
-  const tab = sender.tab;
-  if (tab.incognito) return { ok: false, error: "Notes are not kept in private windows." };
+// The box (the frame) may ask four things: what to show, save this text (for this site or for all
+// sites), open the dashboard's Notes, and close me. Each is answered only while the frame holds
+// its tab's grant; anything else gets { ok: false } and no word of why. The site and the title
+// are what Chrome says about the tab at that moment, never what the message says, so a tab that
+// moved on between the key press and the frame's question is shown its new site's notes.
+async function noteFrameMessage(msg, sender) {
+  const REFUSED = { ok: false };
+  const tabId = sender.tab.id;
+  if (!(await checkNoteGrant(sender, msg, msg.type === "noteBoxOpen" ? "open" : "use"))) return REFUSED;
+  if (msg.type === "noteBoxClose") {
+    await dropNoteGrant(tabId);
+    // The holder script in the page's top frame removes the frame (it listens to the worker only).
+    chrome.tabs.sendMessage(tabId, { type: "tabvaultNoteClose" }, { frameId: 0 }).catch(() => {});
+    return { ok: true };
+  }
   if (msg.type === "noteOpenAll") return showNotes();
-  const scope = msg.scope === "all" ? "all" : "site";
-  const r = await notesChange((list) => TV.addNote(list, { text: msg.text, scope, host: TV.noteHost(tab.url), title: tab.title }));
-  return r.ok ? { ok: true } : { ok: false, error: r.error };
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || tab.incognito) return REFUSED;
+  const host = TV.noteHost(tab.url);
+  if (msg.type === "noteBoxOpen") {
+    const [settings, list] = await Promise.all([getSettings(), TV.readNotes(chrome.storage.local)]);
+    const mine = TV.notesFor(list, host);
+    const now = Date.now();
+    const view = (n) => ({ text: n.text, when: TV.noteDateText(n.createdAt, now) });
+    return {
+      ok: true, host, theme: settings.theme, maxChars: TV.NOTE_MAX_CHARS,
+      site: mine.site.slice(0, 50).map(view), all: mine.all.slice(0, 50).map(view),
+      siteHeading: TV.headingFor(mine.site.length, "site"), allHeading: TV.headingFor(mine.all.length, "all"),
+    };
+  }
+  if (msg.type === "noteAdd") {
+    const scope = msg.scope === "all" ? "all" : "site";
+    const r = await notesChange((list) => TV.addNote(list, { text: msg.text, scope, host, title: tab.title }));
+    return r.ok ? { ok: true } : { ok: false, error: r.error };
+  }
+  return REFUSED;
 }
 
 // The notes count on the toolbar icon, for one tab at a time: on a tab whose site has notes that
@@ -1381,18 +1458,22 @@ function safeRespond(sendResponse, payload) { try { sendResponse(payload); } cat
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg.type !== "string") return;
+  // The quick-note box: the extension's frame page inside a web page (lib/notes.js
+  // isNoteFrameSender). It may send its four messages and nothing else, and each is checked
+  // against the grant the command issued for that tab (noteFrameMessage).
+  if (TV.isNoteFrameSender(sender, OWN_PREFIX, chrome.runtime.id)) {
+    if (!TV.NOTE_FRAME_TYPES.includes(msg.type)) return;
+    noteFrameMessage(msg, sender).then((r) => safeRespond(sendResponse, r), () => safeRespond(sendResponse, { ok: false }));
+    return true;
+  }
   // The veil's pill (app/focus-veil.js, injected by this worker) asks for one thing only: lift.
   if (msg.type === "focusLift" && sender && sender.id === chrome.runtime.id && sender.tab) {
     liftFocus().then((r) => safeRespond(sendResponse, r), () => safeRespond(sendResponse, { ok: false }));
     return true;
   }
-  const fromPage = sender && sender.id === chrome.runtime.id && typeof sender.url === "string" && sender.url.startsWith(OWN_PREFIX);
-  // The quick-note box (app/quick-note.js, injected by this worker into the top frame of a web
-  // page) asks for two things only: save a note, open the Notes section.
-  if (!fromPage && (msg.type === "noteAdd" || msg.type === "noteOpenAll") && sender && sender.id === chrome.runtime.id && sender.tab && sender.frameId === 0) {
-    noteBoxMessage(msg, sender).then((r) => safeRespond(sendResponse, r), (e) => safeRespond(sendResponse, { ok: false, error: String((e && e.message) || e) }));
-    return true;
-  }
+  // A TabVault page: the dashboard in a tab or the side panel, never a framed page (1.8: an
+  // extension page may now be framed by a web page, so the address alone no longer says enough).
+  const fromPage = TV.isOwnPageSender(sender, OWN_PREFIX, chrome.runtime.id);
   if (!fromPage) return;
   const reply = (p) => safeRespond(sendResponse, p);
   const fail = (e) => reply({ ok: false, error: String((e && e.message) || e) });

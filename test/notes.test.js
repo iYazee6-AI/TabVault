@@ -56,6 +56,56 @@ test("quickNoteTarget: nothing at all in an incognito tab", () => {
   assert.deepEqual(N.quickNoteTarget({ id: 1, windowId: 1, url: "https://a.com/", status: "complete", incognito: true }, own), { mode: "none", host: "" });
 });
 
+// ---- the frame's gate -------------------------------------------------------------------------------
+const RID = "abc";
+const frameSender = (over = {}) => ({ id: RID, url: own + "app/quick-note-frame.html#0123456789abcdef0123456789abcdef", frameId: 4, documentId: "DOC1", tab: { id: 7, incognito: false, url: "https://github.com/x" }, ...over });
+
+test("the worker takes the box's messages only from the frame page in a sub-frame of a normal tab", () => {
+  assert.equal(N.isNoteFrameSender(frameSender(), own, RID), true);
+  assert.equal(N.isNoteFrameSender(frameSender({ frameId: 0 }), own, RID), false, "the frame page opened as a tab of its own");
+  assert.equal(N.isNoteFrameSender(frameSender({ tab: undefined }), own, RID), false, "no tab: the side panel or a popup");
+  assert.equal(N.isNoteFrameSender(frameSender({ tab: { id: 7, incognito: true } }), own, RID), false);
+  assert.equal(N.isNoteFrameSender(frameSender({ documentId: undefined }), own, RID), false);
+  assert.equal(N.isNoteFrameSender(frameSender({ id: "another-extension" }), own, RID), false);
+  assert.equal(N.isNoteFrameSender(frameSender({ url: "https://github.com/x", frameId: 0 }), own, RID), false, "a content script in the page (the old path) is not the box");
+  assert.equal(N.isNoteFrameSender(frameSender({ url: "https://evil.example/app/quick-note-frame.html" }), own, RID), false);
+  assert.equal(N.isNoteFrameSender(frameSender({ url: own + "app/index.html" }), own, RID), false, "the dashboard in a frame is not the box");
+  assert.equal(N.isNoteFrameSender(frameSender({ url: own + "app/quick-note-frame.html.evil" }), own, RID), false);
+  assert.equal(N.isNoteFrameSender(null, own, RID), false);
+  assert.deepEqual(N.NOTE_FRAME_TYPES, ["noteBoxOpen", "noteAdd", "noteOpenAll", "noteBoxClose"], "no delete, no edit, no import from the box");
+});
+
+test("a TabVault page is the dashboard tab or the side panel, never the frame page and never a sub-frame", () => {
+  assert.equal(N.isOwnPageSender({ id: RID, url: own + "app/index.html", frameId: 0, tab: { id: 3 } }, own, RID), true);
+  assert.equal(N.isOwnPageSender({ id: RID, url: own + "app/index.html?panel=1" }, own, RID), true, "the side panel has no tab");
+  assert.equal(N.isOwnPageSender(frameSender(), own, RID), false, "the box may not ask what a page may");
+  assert.equal(N.isOwnPageSender(frameSender({ frameId: 0 }), own, RID), false);
+  assert.equal(N.isOwnPageSender({ id: RID, url: own + "app/index.html", frameId: 3, tab: { id: 3 } }, own, RID), false, "the dashboard framed inside a tab");
+  assert.equal(N.isOwnPageSender({ id: RID, url: "https://github.com/", frameId: 0, tab: { id: 3 } }, own, RID), false);
+  assert.equal(N.isOwnPageSender({ id: "x", url: own + "app/index.html" }, own, RID), false);
+});
+
+test("the grant: the command's frame may open within the window, with the word; then only that document", () => {
+  const word = "0123456789abcdef0123456789abcdef";
+  const g = N.newNoteGrant(word, 1000);
+  assert.equal(N.noteGrantAllows(g, { nonce: word, documentId: "DOC1", now: 2000 }, "open"), true);
+  assert.equal(N.noteGrantAllows(g, { nonce: word, documentId: "DOC1", now: 1000 + N.NOTE_GRANT_OPEN_MS + 1 }, "open"), false, "too late");
+  assert.equal(N.noteGrantAllows(g, { nonce: "f".repeat(32), documentId: "DOC1", now: 2000 }, "open"), false, "a guessed word");
+  assert.equal(N.noteGrantAllows(g, { nonce: "", documentId: "DOC1", now: 2000 }, "open"), false, "a page-made copy brings no word");
+  assert.equal(N.noteGrantAllows(g, { documentId: "DOC1", now: 2000 }, "open"), false);
+  assert.equal(N.noteGrantAllows(g, { nonce: word, documentId: "DOC1", now: 2000 }, "use"), false, "nothing is saved before the frame was opened by its word");
+  assert.equal(N.noteGrantAllows(g, { nonce: word, now: 2000 }, "open"), false, "no document id");
+  assert.equal(N.noteGrantAllows(undefined, { nonce: word, documentId: "DOC1", now: 2000 }, "open"), false, "no command was pressed on this tab");
+  assert.equal(N.noteGrantAllows(N.newNoteGrant("short", 1000), { nonce: "short", documentId: "DOC1", now: 2000 }, "open"), false);
+
+  const claimed = { ...g, documentId: "DOC1" };
+  assert.equal(N.noteGrantAllows(claimed, { documentId: "DOC1", now: 600000 }, "use"), true, "a note may take minutes to write");
+  assert.equal(N.noteGrantAllows(claimed, { nonce: word, documentId: "DOC1", now: 600000 }, "open"), true, "the same frame asking again");
+  assert.equal(N.noteGrantAllows(claimed, { nonce: word, documentId: "DOC2", now: 2000 }, "open"), false, "a copy that learned the word after the frame used it");
+  assert.equal(N.noteGrantAllows(claimed, { nonce: word, documentId: "DOC2", now: 2000 }, "use"), false);
+  assert.equal(N.noteGrantAllows(claimed, { documentId: "DOC1", now: 1000 + N.NOTE_GRANT_KEEP_MS + 1 }, "use"), false);
+});
+
 // ---- the store ------------------------------------------------------------------------------------
 test("addNote: a site note keeps the host, the trimmed text, the dates and the title hint", () => {
   const r = N.addNote([], { text: "  Ask Faisal  ", scope: "site", host: "github.com", title: "Pull requests" }, 5000);

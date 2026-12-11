@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>TabVault quick note</title>
+  <style>
+    /* The quick-note box (1.8). This page is shown in a frame that app/quick-note.js places on the
+       page in front; it is a page of the extension, so the page around it cannot read it. The
+       tokens are those of app/index.html. Nothing is drawn until the worker has confirmed that the
+       quick-note command opened this frame for this tab (app/quick-note-frame.js). */
+    :root {
+      --g: #F7F7F5; --g2: #FFFFFF; --g3: #F0F0EC; --t: #17191C; --t2: #6B6F76; --l: #E1E2DD;
+      --p: #B7791F; --pInk: #FFFFFF; --danger: #C0392B;
+      --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+    }
+    :root[data-theme="dark"] {
+      --g: #131518; --g2: #1B1E23; --g3: #22262C; --t: #EDEFF2; --t2: #9AA1AB; --l: #2C3138;
+      --p: #F2B84B; --pInk: #1A1200; --danger: #F0645A;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --g: #131518; --g2: #1B1E23; --g3: #22262C; --t: #EDEFF2; --t2: #9AA1AB; --l: #2C3138;
+        --p: #F2B84B; --pInk: #1A1200; --danger: #F0645A;
+      }
+    }
+    @font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/IBMPlexSans-Regular.woff2") format("woff2"); }
+    @font-face { font-family: "IBM Plex Sans"; font-style: normal; font-weight: 600; font-display: swap; src: url("fonts/IBMPlexSans-SemiBold.woff2") format("woff2"); }
+    @font-face { font-family: "IBM Plex Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url("fonts/IBMPlexMono-Medium.woff2") format("woff2"); }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; }
+    #qn-box { height: 100%; display: flex; flex-direction: column; gap: 12px; padding: 16px; background: var(--g2); color: var(--t); border: 1px solid var(--l); border-radius: 12px; font: 400 14px/1.45 var(--sans); }
+    .qn-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .qn-title { font-size: 15px; font-weight: 600; }
+    .qn-host { min-width: 0; font-size: 12px; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .qn-list { flex: 1 1 auto; min-height: 60px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+    .qn-heading, .qn-meta { font-size: 12px; color: var(--t2); }
+    .qn-card { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--g3); border: 1px solid var(--l); border-radius: 8px; }
+    .qn-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .qn-label { flex: none; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--t2); }
+    .qn-label.grow { flex: 1 1 auto; min-height: 0; }
+    #qn-text { display: block; width: 100%; height: 56px; resize: none; padding: 10px; background: var(--g); color: var(--t); border: 1px solid var(--p); border-radius: 8px; font: 400 14px/1.45 var(--sans); }
+    .qn-label.grow #qn-text { flex: 1 1 auto; height: auto; min-height: 56px; }
+    .qn-row { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .qn-switch { display: flex; border: 1px solid var(--l); border-radius: 8px; overflow: hidden; }
+    .qn-switch button { padding: 7px 12px; border: 0; background: transparent; color: var(--t2); cursor: pointer; font: 400 13px/1.3 var(--sans); }
+    .qn-switch button[aria-checked="true"] { background: var(--p); color: var(--pInk); font-weight: 600; }
+    .qn-switch button:disabled { opacity: .5; cursor: default; }
+    .qn-switch button:focus-visible { outline: 2px solid var(--t); outline-offset: -3px; }
+    .qn-space { flex: 1; }
+    #qn-save { padding: 8px 16px; border: 0; border-radius: 8px; background: var(--p); color: var(--pInk); cursor: pointer; font: 600 13px/1.3 var(--sans); }
+    #qn-save:disabled { opacity: .6; cursor: default; }
+    #qn-open-all { padding: 8px 6px; border: 0; background: transparent; color: var(--t2); text-decoration: underline; cursor: pointer; font: 400 12px/1.3 var(--sans); }
+    #qn-save:focus-visible, #qn-open-all:focus-visible { outline: 2px solid var(--p); outline-offset: 1px; }
+    #qn-text:focus-visible { outline: 2px solid var(--p); outline-offset: 0; }
+    #qn-status { flex: none; min-height: 17px; font-size: 12px; color: var(--t2); }
+    #qn-status.bad { color: var(--danger); }
+    .qn-hints { flex: none; display: flex; gap: 14px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--t2); }
+    kbd { font: 500 12px/1.3 var(--mono); color: var(--t); background: var(--g3); border: 1px solid var(--l); border-radius: 5px; padding: 2px 7px; }
+  </style>
+</head>
+<body>
+  <script src="quick-note-frame.js"></script>
+</body>
+</html>
