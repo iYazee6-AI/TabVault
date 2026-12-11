@@ -1269,7 +1269,10 @@ async function injectNoteBox(tab, t, again = true) {
   try {
     // Into this extension's isolated world first; the page never sees it.
     await chrome.scripting.executeScript({ target, func: (i) => { globalThis.tabvaultNoteInit = i; }, args: [init] });
-    await chrome.scripting.executeScript({ target, files: [NOTE_FILE] });
+    const placed = await chrome.scripting.executeScript({ target, files: [NOTE_FILE] });
+    // The file's value is true only when the frame is on the page. Anything else (the script
+    // threw, or stopped early) is not a box: the caller opens the dashboard with the box instead.
+    if (!(Array.isArray(placed) && placed[0] && placed[0].result === true)) throw new Error("the holder was not placed");
   } catch (e) {
     await dropNoteGrant(tab.id);
     throw e;
