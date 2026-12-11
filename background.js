@@ -1260,36 +1260,62 @@ async function noteBoxMessage(msg, sender) {
 // above (the tab count, or Focus mode's dot, which wins everywhere while focus is on). Chrome
 // drops a tab's own badge when it navigates, so it is set again on every address change, load and
 // activation; a tab whose site has no notes (any more) gets the global look back. lib/notes.js
-// noteBadge decides. noteBadged: the tab ids that carry the override (memory only; the first
-// pass after a worker start therefore resets every tab).
+// noteBadge decides. noteBadged: the tab ids that carry the override; noteCleared: the tab ids
+// that were given the global look back (they hold a copy of the toolbar title of that moment,
+// since Chrome has no "no title for this tab"). Both are kept in storage.session, so a worker
+// that restarts (every few idle seconds in Manifest V3) knows them without touching every tab;
+// the browser clears them when it closes, as it clears the badges.
+const NOTE_BADGE_TABS_KEY = "noteBadgeTabs";
 const noteBadged = new Set();
+const noteCleared = new Set();
+const noteBadgeTabsReady = chrome.storage.session.get(NOTE_BADGE_TABS_KEY).then((r) => {
+  const kept = r[NOTE_BADGE_TABS_KEY] || {};
+  for (const id of Array.isArray(kept.badged) ? kept.badged : []) if (Number.isInteger(id)) noteBadged.add(id);
+  for (const id of Array.isArray(kept.cleared) ? kept.cleared : []) if (Number.isInteger(id)) noteCleared.add(id);
+}).catch(() => {});
+function saveNoteBadgeTabs() {
+  return chrome.storage.session.set({ [NOTE_BADGE_TABS_KEY]: { badged: [...noteBadged], cleared: [...noteCleared] } }).catch(() => {});
+}
 async function noteBadgeContext() {
-  const [settings, focus, notes] = await Promise.all([getSettings(), getFocus(), TV.readNotes(chrome.storage.local).catch(() => [])]);
+  const [settings, focus, notes] = await Promise.all([getSettings(), getFocus(), TV.readNotes(chrome.storage.local).catch(() => []), noteBadgeTabsReady]);
   return { settings, focus, notes };
 }
-async function applyNoteBadge(tab, ctx, force = false) {
-  if (!tab || typeof tab.id !== "number") return null;
+// retitle: also give the tabs in noteCleared the toolbar title again (it may have changed).
+// Returns whether a set changed (the caller saves them).
+async function applyNoteBadge(tab, ctx, retitle = false) {
+  if (!tab || typeof tab.id !== "number") return false;
   const tabId = tab.id;
   const b = TV.noteBadge({ tab, notes: ctx.notes, show: ctx.settings.notesBadge, focusOn: ctx.focus.on });
   try {
     if (b) {
+      // Listed before it is drawn: a worker stopped half-way still knows this tab may carry it.
+      const isNew = !noteBadged.has(tabId) || noteCleared.has(tabId);
+      noteBadged.add(tabId);
+      noteCleared.delete(tabId);
+      if (isNew) await saveNoteBadgeTabs();
       await chrome.action.setBadgeText({ tabId, text: b.text });
       await chrome.action.setBadgeBackgroundColor({ tabId, color: TV.NOTE_BADGE_COLOR });
       if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ tabId, color: TV.NOTE_BADGE_TEXT_COLOR });
       await chrome.action.setTitle({ tabId, title: b.title });
-      noteBadged.add(tabId);
-    } else if (force || noteBadged.has(tabId)) {
-      noteBadged.delete(tabId);
+      return false;
+    }
+    if (noteBadged.has(tabId)) {
       // No text for the tab: Chrome falls back to the global badge text.
       await chrome.action.setBadgeText({ tabId });
       await chrome.action.setBadgeBackgroundColor({ tabId, color: TV.BADGE_COLOR });
       if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ tabId, color: TV.BADGE_TEXT_COLOR });
       await chrome.action.setTitle({ tabId, title: TV.actionBehavior(ctx.settings).title });
+      noteBadged.delete(tabId);
+      noteCleared.add(tabId);
+      return true;
     }
+    if (retitle && noteCleared.has(tabId)) await chrome.action.setTitle({ tabId, title: TV.actionBehavior(ctx.settings).title });
+    return false;
   } catch {
-    noteBadged.delete(tabId); // the tab closed meanwhile
+    // The tab closed meanwhile.
+    const had = noteBadged.delete(tabId);
+    return noteCleared.delete(tabId) || had;
   }
-  return b;
 }
 // One tab, a moment after its event: a burst of events for a tab ends in one update, and this path
 // never waits behind the global badge's 2-second gate.
@@ -1301,28 +1327,38 @@ function scheduleNoteBadge(tabId) {
     refreshNoteBadge(tabId).catch((e) => console.warn("TabVault notes badge failed", e));
   }, 120));
 }
+async function forgetNoteBadgeTab(tabId) {
+  await noteBadgeTabsReady;
+  const had = noteBadged.delete(tabId);
+  if (noteCleared.delete(tabId) || had) await saveNoteBadgeTabs();
+}
 async function refreshNoteBadge(tabId) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  if (!tab) { noteBadged.delete(tabId); return null; }
-  return applyNoteBadge(tab, await noteBadgeContext());
+  if (!tab) return forgetNoteBadgeTab(tabId);
+  if (await applyNoteBadge(tab, await noteBadgeContext())) await saveNoteBadgeTabs();
 }
 // Every tab: after a note changed, a setting changed, the focus went on or off, and at worker
-// start. One pass at a time; a request during a pass makes one more pass. force: also reset the
-// tabs that are not known to carry the override (the first pass, and after a settings change,
-// since a reset tab holds the toolbar title of that moment).
+// start. One pass at a time; a request during a pass makes one more pass. A tab that neither
+// carries the override nor needs it costs no call. retitle: after a settings change, the tabs
+// given the global look back get the toolbar title again.
 let noteSweepRunning = null;
 let noteSweepWanted = false;
-let noteSweepForce = true;
-function sweepNoteBadges(force = false) {
-  noteSweepForce = noteSweepForce || force;
+let noteSweepRetitle = false;
+function sweepNoteBadges(retitle = false) {
+  noteSweepRetitle = noteSweepRetitle || retitle;
   if (noteSweepRunning) { noteSweepWanted = true; return noteSweepRunning; }
   noteSweepRunning = (async () => {
     do {
       noteSweepWanted = false;
-      const forced = noteSweepForce;
-      noteSweepForce = false;
+      const again = noteSweepRetitle;
+      noteSweepRetitle = false;
       const [ctx, tabs] = await Promise.all([noteBadgeContext(), chrome.tabs.query({})]);
-      for (const tab of tabs) await applyNoteBadge(tab, ctx, forced);
+      let changed = false;
+      for (const tab of tabs) changed = (await applyNoteBadge(tab, ctx, again)) || changed;
+      // Ids of tabs that are gone leave the lists.
+      const live = new Set(tabs.map((t) => t.id));
+      for (const set of [noteBadged, noteCleared]) for (const id of [...set]) if (!live.has(id)) { set.delete(id); changed = true; }
+      if (changed) await saveNoteBadgeTabs();
     } while (noteSweepWanted);
   })().finally(() => { noteSweepRunning = null; });
   return noteSweepRunning;
@@ -1331,8 +1367,8 @@ self.sweepNoteBadges = sweepNoteBadges;
 const sweepNotesQuietly = (force) => { sweepNoteBadges(force).catch((e) => console.warn("TabVault notes badge failed", e)); };
 chrome.tabs.onActivated.addListener(({ tabId }) => scheduleNoteBadge(tabId));
 chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.url || info.status) scheduleNoteBadge(tabId); });
-chrome.tabs.onReplaced.addListener((added, removed) => { noteBadged.delete(removed); scheduleNoteBadge(added); });
-chrome.tabs.onRemoved.addListener((tabId) => { noteBadged.delete(tabId); });
+chrome.tabs.onReplaced.addListener((added, removed) => { forgetNoteBadgeTab(removed).catch(() => {}); scheduleNoteBadge(added); });
+chrome.tabs.onRemoved.addListener((tabId) => { forgetNoteBadgeTab(tabId).catch(() => {}); });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes[TV.NOTES_KEY]) sweepNotesQuietly(false);
   if (area === "local" && changes.settings) sweepNotesQuietly(true);
