@@ -715,8 +715,8 @@ once it is reviewed and tagged, and check the hash again before the upload).
 
 ## 19. What's new in 1.8.0 "Quick note" (for the update)
 
-Built 2026-12-11 on branch `feat/quick-note-1.8`; not reviewed, not tagged,
-not uploaded. Once it is, upload only this package (it holds 1.5.0, 1.6.0 and
+Built 2026-12-11, reviewed three times and tagged `v1.8.0` on 2026-12-12; not
+yet uploaded to the store. Upload only this package (it holds 1.5.0, 1.6.0 and
 1.7.0, none of which reached the store). Compared with 1.7.0 the manifest
 gains one **required** permission, `activeTab`, one command,
 `quick-note` (Alt+Shift+N), and one web accessible resource, the note box's
@@ -776,7 +776,5 @@ same list to tick):
    nothing.
 
 1.8.0 package: `dist/tabvault-1.8.0.zip`, 777,812 bytes, 45 files, SHA-256
-`10de145a86a819afaa75644994260037a6ef9a666ec46c4b335bfc72bf26a528` (rebuilt after the second review's fixes of 2026-12-12, built twice from branch
-`feat/quick-note-1.8` on a Windows checkout, the same hash both times; rebuild
-from the `v1.8.0` tag once it is reviewed and tagged, and check the hash again
-before the upload).
+`10de145a86a819afaa75644994260037a6ef9a666ec46c4b335bfc72bf26a528` (built from the `v1.8.0` tag on 2026-12-12 on a Windows checkout; the same hash as
+the reviewed build).
