@@ -91,7 +91,8 @@
   label.append(area);
   box.append(label);
 
-  // The two-way switch: a radio group with one tab stop; the arrows, Space or Enter change it.
+  // The two-way switch: a radio group with one tab stop; the arrows or Space change it (Enter
+  // saves, as in the text area).
   let scope = siteName ? "site" : "all";
   const group = make("div", { display: "flex", border: `1px solid ${C.l}`, "border-radius": "8px", overflow: "hidden", "font-size": "13px" });
   group.setAttribute("role", "radiogroup");
@@ -120,7 +121,7 @@
   choose(scope, false);
   group.addEventListener("keydown", (e) => {
     if (!e.isTrusted) return;
-    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " ", "Enter"].includes(e.key)) {
+    if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(e.key)) {
       e.preventDefault();
       e.stopPropagation();
       choose(scope === "site" ? "all" : "site", true);
@@ -152,7 +153,7 @@
     s.append(make("span", { font: `500 12px/1.3 ${MONO}`, color: C.t, background: C.g3, border: `1px solid ${C.l}`, "border-radius": "5px", padding: "2px 7px" }, key), ` ${text}`);
     return s;
   };
-  hints.append(hint("Enter", "save"), hint("Tab", "then Space: this site / all"), hint("Esc", "close"));
+  hints.append(hint("Enter", "save"), hint("Tab", "then Space: this site / all sites"), hint("Esc", "close"));
   box.append(hints);
 
   let closed = false;
@@ -198,7 +199,7 @@
   box.addEventListener("keydown", (e) => {
     if (!e.isTrusted) return;
     if (e.key === "Escape") { e.preventDefault(); close(); return; }
-    if (e.key === "Enter" && e.target === area && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) { e.preventDefault(); saveNote(); }
+    if (e.key === "Enter" && (e.target === area || e.target === radios.site || e.target === radios.all) && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) { e.preventDefault(); saveNote(); }
   });
 
   root.append(box);

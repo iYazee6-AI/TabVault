@@ -14,7 +14,7 @@ const BASE = `http://localhost:${PORT}/test-pages`;
 // extensions), so no window appears on the screen; the same switch as tools/screenshots.js.
 const HEADLESS = process.env.TABVAULT_HEADLESS === "1";
 
-const ORDER = ["A", "B", "C", "D", "E", "F", "G", "H", "I-a", "I-b", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "TA", "TC", "TD", "TE", "TF", "TG", "TB"];
+const ORDER = ["A", "B", "C", "D", "E", "F", "G", "H", "I-a", "I-b", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "TA", "TC", "TD", "TE", "TF", "TG", "NA", "NB", "NC", "ND", "NE", "TB"];
 // --only W,X (or TABVAULT_E2E_ONLY=W,X) runs just those scenarios. The shared fixtures and the
 // steps between scenarios still run, so a scenario alone sees the same setup as in the full run.
 const onlyArg = process.argv.indexOf("--only");
@@ -2781,6 +2781,562 @@ async function main() {
         await ev(() => { if (self.__realRemove) { chrome.tabs.remove = self.__realRemove; delete self.__realRemove; } }).catch(() => {});
         await ev(() => chrome.storage.local.set({ snoozed: [] })).catch(() => {});
         if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // 1.8 "Quick note" scenarios NA to NE. Playwright cannot press a browser-level command, so the
+    // shortcut is called through self.runQuickNote(tab), the function the Alt+Shift+N command
+    // calls with the tab Chrome hands it. The harness copy holds <all_urls> (for Focus mode), so
+    // the script injection here does not prove the activeTab grant itself: that is a real-install
+    // check. The box lives in a closed shadow root; its parts are read in the extension's
+    // isolated world, where the script keeps them, and it is driven with real key presses.
+    // ---------------------------------------------------------------
+    const NL = String.fromCharCode(10);
+    const LOCAL_127 = `http://127.0.0.1:${PORT}/test-pages`;
+    const notesList = () => ev(() => chrome.storage.local.get("notes").then((r) => r.notes || []));
+    const clearNotes = () => ev(() => chrome.storage.local.set({ notes: [] }));
+    const addNote = (m) => appPage.evaluate((msg) => chrome.runtime.sendMessage({ type: "noteAdd", ...msg }), m);
+    const quickNote = (tab) => ev((t) => self.runQuickNote(t), tab);
+    const tabNow = (id) => ev((tabId) => chrome.tabs.get(tabId), id);
+    const notePage = (part) => waitFor(async () => context.pages().find((p) => p.url().includes(part)) || null, { timeout: 15000 });
+    const boxState = (tabId) => ev((id) => chrome.scripting.executeScript({ target: { tabId: id }, func: () => {
+      const b = globalThis.tabvaultNoteBox;
+      if (!b) return null;
+      return { text: b.box.textContent, value: b.area.value, scope: b.scope(), status: b.status.textContent, focusIsArea: b.box.getRootNode().activeElement === b.area, shadow: b.host.shadowRoot === null ? "closed" : "open", tag: b.host.localName, attrs: b.host.getAttributeNames() };
+    } }).then((res) => (res[0] ? res[0].result : null)), tabId);
+    const iconOf = (id) => ev(async (tabId) => ({
+      text: await chrome.action.getBadgeText({ tabId }), color: (await chrome.action.getBadgeBackgroundColor({ tabId })).join(), title: await chrome.action.getTitle({ tabId }),
+      globalText: await chrome.action.getBadgeText({}), globalColor: (await chrome.action.getBadgeBackgroundColor({})).join(), globalTitle: await chrome.action.getTitle({}),
+    }), id);
+    // chrome.storage hands an object's keys back in its own order: notes are compared field by field.
+    const canon = (list) => JSON.stringify(list.map((n) => Object.keys(n).sort().map((k) => [k, n[k]])));
+    const NOTE_PLATE = "23,25,28,255"; // lib/notes.js NOTE_BADGE_COLOR
+    const COUNT_PLATE = "183,121,31,255"; // lib/badge.js BADGE_COLOR
+
+    // ---------------------------------------------------------------
+    // NA. The shortcut path on a web page: the box appears at the top right inside a closed shadow
+    // root, the page sees one element with a random name; typing, Shift+Enter (a new line) and
+    // Enter save a note for this site (host, text, dates, the tab's title; nothing else) and the
+    // box closes by itself. A second press shows the note above the text area; Tab then Space
+    // moves the switch to All sites and Enter saves there; Esc closes without saving.
+    // ---------------------------------------------------------------
+    if (want("NA")) {
+      let winId = null;
+      try {
+        await resetUi();
+        await clearNotes();
+        const tabs = await makeWindow([`${BASE}/one.html?na=1`]);
+        winId = tabs[0].windowId;
+        const page = await notePage("one.html?na=1");
+        await page.bringToFront();
+        const tab = await tabNow(tabs[0].id);
+        const first = await quickNote(tab);
+        assert(first && first.ok && first.mode === "inject" && first.host === "localhost", `first press: ${JSON.stringify(first)}`);
+        const b1 = await waitFor(() => boxState(tab.id), { timeout: 10000 });
+        assert(b1.shadow === "closed" && b1.attrs.join() === "style", `box host: ${JSON.stringify(b1)}`);
+        assert(b1.text.includes("Quick note") && b1.text.includes("localhost") && b1.text.includes("Your note") && b1.text.includes("This site") && b1.text.includes("All sites") && b1.text.includes("Save"), `box text: ${b1.text}`);
+        assert(b1.scope === "site" && b1.focusIsArea && !b1.text.includes("Open all notes"), `box start: ${JSON.stringify(b1)}`);
+        const seen = await page.evaluate((t) => { const h = document.querySelector(t); return h ? { shadow: h.shadowRoot === null ? "hidden" : "visible", id: h.id, cls: h.className, text: h.textContent, kids: h.childElementCount } : null; }, b1.tag);
+        assert(seen && seen.shadow === "hidden" && !seen.id && !seen.cls && seen.text === "" && seen.kids === 0 && !b1.tag.includes("tab") && !b1.tag.includes("note"), `what the page sees: ${b1.tag} ${JSON.stringify(seen)}`);
+
+        await page.keyboard.type("Ask Faisal about the release branch");
+        await page.keyboard.press("Shift+Enter");
+        await page.keyboard.type("before merging.");
+        assert((await notesList()).length === 0, "something was saved before Enter");
+        await page.keyboard.press("Enter");
+        const saved = await waitFor(async () => { const l = await notesList(); return l.length === 1 ? l[0] : null; }, { timeout: 5000 });
+        assert(saved.text === "Ask Faisal about the release branch" + NL + "before merging.", `text: ${JSON.stringify(saved.text)}`);
+        assert(saved.scope === "site" && saved.host === "localhost" && saved.title === tab.title && saved.createdAt === saved.updatedAt, `note: ${JSON.stringify(saved)}`);
+        assert(Object.keys(saved).sort().join() === "createdAt,host,id,scope,text,title,updatedAt", `stored fields: ${Object.keys(saved).sort().join()}`);
+        await waitFor(async () => (await boxState(tab.id)) === null, { timeout: 5000 });
+        assert(await page.evaluate((t) => !document.querySelector(t), b1.tag), "the box stayed in the page after saving");
+
+        const second = await quickNote(await tabNow(tab.id));
+        assert(second.mode === "inject", `second press: ${JSON.stringify(second)}`);
+        const b2 = await waitFor(() => boxState(tab.id), { timeout: 10000 });
+        assert(b2.text.includes("1 note for this site") && b2.text.includes("Ask Faisal about the release branch") && b2.text.includes("Add another") && b2.text.includes("Open all notes") && !b2.text.includes("for all sites"), `second box: ${b2.text}`);
+        await page.keyboard.type("Renew the domain");
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Space");
+        const b3 = await boxState(tab.id);
+        assert(b3.scope === "all" && b3.value === "Renew the domain", `after Tab, Space: ${JSON.stringify({ scope: b3.scope, value: b3.value })}`);
+        await page.keyboard.press("Enter");
+        const everywhere = await waitFor(async () => (await notesList()).find((n) => n.scope === "all") || null, { timeout: 5000 });
+        assert(everywhere.text === "Renew the domain" && everywhere.host === "" && !("title" in everywhere), `all-sites note: ${JSON.stringify(everywhere)}`);
+        await waitFor(async () => (await boxState(tab.id)) === null, { timeout: 5000 });
+
+        await quickNote(await tabNow(tab.id));
+        const b4 = await waitFor(() => boxState(tab.id), { timeout: 10000 });
+        assert(b4.text.indexOf("1 note for this site") < b4.text.indexOf("1 note for all sites") && b4.text.indexOf("1 note for all sites") > 0, `headings: ${b4.text}`);
+        await page.keyboard.type("never saved");
+        await page.keyboard.press("Escape");
+        await waitFor(async () => (await boxState(tab.id)) === null, { timeout: 5000 });
+        // A script of the page cannot save through the box: it has no way in, and a made-up event is ignored.
+        await quickNote(await tabNow(tab.id));
+        const b5 = await waitFor(() => boxState(tab.id), { timeout: 10000 });
+        await page.evaluate((t) => { const h = document.querySelector(t); for (const type of ["keydown", "click"]) h.dispatchEvent(new KeyboardEvent(type, { key: "Enter", bubbles: true, composed: true })); h.click(); }, b5.tag);
+        await ev((id) => chrome.scripting.executeScript({ target: { tabId: id }, func: () => { const b = globalThis.tabvaultNoteBox; b.area.value = "forged"; b.save.click(); b.area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); } }), tab.id);
+        await new Promise((r) => setTimeout(r, 500));
+        await page.keyboard.press("Escape");
+        const total = (await notesList()).length;
+        assert(total === 2, `notes after Esc and the made-up events: ${total}`);
+        record("NA", "PASS", `runQuickNote on ${tab.url}: mode inject, a closed shadow root in <${b1.tag}> (the page sees no id, class, text or child); typed two lines with Shift+Enter, Enter saved ${JSON.stringify(saved.text)} for host "${saved.host}" with title "${saved.title}" and only the seven fields; the box closed itself. Second press listed "1 note for this site"; Tab then Space chose All sites, Enter saved "${everywhere.text}" with no host; third press showed both headings in order; Esc and untrusted events saved nothing (2 notes).`);
+      } catch (e) {
+        record("NA", "FAIL", e.message);
+      } finally {
+        await clearNotes().catch(() => {});
+        if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // NB. Coming back: the per-tab badge. A tab whose site has notes shows their count on its own
+    // plate with the tooltip "<n> notes for <host>"; the tab beside it on another site keeps the
+    // global badge (the tab count). An all-sites note is not counted but shows in the box on the
+    // other site under its own heading. The badge follows a navigation into and out of the site,
+    // a new note, Focus mode's dot (which wins), the setting, the tab-count badge set to Off, and
+    // the deletion of the notes.
+    // ---------------------------------------------------------------
+    if (want("NB")) {
+      let winId = null;
+      try {
+        await resetUi();
+        await clearNotes();
+        const tabs = await makeWindow([`${BASE}/one.html?nb=site`, `${LOCAL_127}/two.html?nb=other`]);
+        winId = tabs[0].windowId;
+        const siteTab = tabs[0];
+        const otherTab = tabs[1];
+        const a1 = await addNote({ text: "First note here", scope: "site", host: "localhost" });
+        await new Promise((r) => setTimeout(r, 20));
+        const a2 = await addNote({ text: "Second note here", scope: "site", host: "localhost" });
+        const a3 = await addNote({ text: "Shown everywhere", scope: "all" });
+        assert(a1.ok && a2.ok && a3.ok, `seeding: ${JSON.stringify([a1, a2, a3])}`);
+        const withNotes = await waitFor(async () => { const i = await iconOf(siteTab.id); return i.text === "2" ? i : null; }, { timeout: 8000 });
+        assert(withNotes.color === NOTE_PLATE && withNotes.title === "2 notes for localhost", `tab with notes: ${JSON.stringify(withNotes)}`);
+        const beside = await iconOf(otherTab.id);
+        assert(beside.text === beside.globalText && beside.color === COUNT_PLATE && beside.title === beside.globalTitle && beside.globalColor === COUNT_PLATE, `tab without notes: ${JSON.stringify(beside)}`);
+
+        // The box on the other site: the all-sites note under its heading, none of localhost's.
+        const otherPage = await notePage("two.html?nb=other");
+        await ev((id) => chrome.tabs.update(id, { active: true }), otherTab.id);
+        await otherPage.bringToFront();
+        const r = await quickNote(await tabNow(otherTab.id));
+        assert(r.mode === "inject" && r.host === "127.0.0.1", `box on the other site: ${JSON.stringify(r)}`);
+        const ob = await waitFor(() => boxState(otherTab.id), { timeout: 10000 });
+        assert(ob.text.includes("127.0.0.1") && ob.text.includes("1 note for all sites") && ob.text.includes("Shown everywhere") && !ob.text.includes("for this site") && !ob.text.includes("First note here"), `other site's box: ${ob.text}`);
+        await otherPage.keyboard.press("Escape");
+        const sitePage = await notePage("one.html?nb=site");
+        await ev((id) => chrome.tabs.update(id, { active: true }), siteTab.id);
+        await sitePage.bringToFront();
+        await quickNote(await tabNow(siteTab.id));
+        const sb = await waitFor(() => boxState(siteTab.id), { timeout: 10000 });
+        const order = [sb.text.indexOf("2 notes for this site"), sb.text.indexOf("Second note here"), sb.text.indexOf("First note here"), sb.text.indexOf("1 note for all sites"), sb.text.indexOf("Shown everywhere")];
+        assert(order.every((x, i) => x >= 0 && (i === 0 || x > order[i - 1])), `this site's box order (newest first, then all sites): ${JSON.stringify(order)} ${sb.text}`);
+        await sitePage.keyboard.press("Escape");
+
+        // A navigation into the site sets the badge again (Chrome drops a tab's own badge on navigation); out of it, the global one is back.
+        await ev(({ id, url }) => chrome.tabs.update(id, { url }), { id: otherTab.id, url: `${BASE}/three.html?nb=moved` });
+        const moved = await waitFor(async () => { const i = await iconOf(otherTab.id); return i.text === "2" && i.color === NOTE_PLATE ? i : null; }, { timeout: 10000 });
+        await ev(({ id, url }) => chrome.tabs.update(id, { url }), { id: otherTab.id, url: `${LOCAL_127}/two.html?nb=back` });
+        const back = await waitFor(async () => { const i = await iconOf(otherTab.id); return i.text === i.globalText && i.color === COUNT_PLATE && i.title === i.globalTitle ? i : null; }, { timeout: 10000 });
+
+        await addNote({ text: "Third note here", scope: "site", host: "localhost" });
+        const three = await waitFor(async () => { const i = await iconOf(siteTab.id); return i.text === "3" && i.title === "3 notes for localhost" ? i : null; }, { timeout: 8000 });
+
+        // Focus mode's dot wins everywhere while it is on.
+        const ownWindow = await appPage.evaluate(() => chrome.tabs.getCurrent().then((x) => x.windowId));
+        await ev((id) => self.runFocusCommand(id), ownWindow);
+        const dot = await waitFor(async () => { const i = await iconOf(siteTab.id); return i.text === "●" && i.globalText === "●" ? i : null; }, { timeout: 8000 });
+        await ev(() => self.liftFocus());
+        await waitFor(async () => (await iconOf(siteTab.id)).text === "3", { timeout: 8000 });
+
+        // The setting off: the global badge. The tab-count badge Off with the setting on: the notes count still shows.
+        await appPage.evaluate(() => window.TabVaultApp.saveSettings({ notesBadge: false }));
+        const off = await waitFor(async () => { const i = await iconOf(siteTab.id); return i.text === i.globalText && i.color === COUNT_PLATE ? i : null; }, { timeout: 8000 });
+        await appPage.evaluate(() => window.TabVaultApp.saveSettings({ notesBadge: true, badge: "off" }));
+        const countOff = await waitFor(async () => { const i = await iconOf(siteTab.id); return i.text === "3" && i.globalText === "" ? i : null; }, { timeout: 8000 });
+        const besideOff = await iconOf(otherTab.id);
+        assert(besideOff.text === "", `other tab with the tab-count badge off: ${JSON.stringify(besideOff)}`);
+        await appPage.evaluate(() => window.TabVaultApp.saveSettings({ badge: "total" }));
+        await waitFor(async () => (await iconOf(otherTab.id)).text !== "", { timeout: 8000 });
+        // The Settings dialog has the switch, under Icon badge, on by default.
+        await openMenuItem("#btn-settings");
+        await appPage.waitForSelector("#dialog #notes-badge");
+        const switchOn = await appPage.$eval("#dialog #notes-badge", (n) => n.checked);
+        assert(switchOn, "the Settings switch is off");
+        await resetUi();
+
+        // The notes gone: the global badge again, with its colours and title.
+        const ids = (await notesList()).filter((n) => n.scope === "site").map((n) => n.id);
+        const del = await appPage.evaluate((list) => chrome.runtime.sendMessage({ type: "noteDelete", ids: list }), ids);
+        assert(del.ok && del.removed.length === 3, `delete: ${JSON.stringify(del)}`);
+        const cleared = await waitFor(async () => { const i = await iconOf(siteTab.id); return i.text === i.globalText && i.color === COUNT_PLATE && i.title === i.globalTitle ? i : null; }, { timeout: 8000 });
+        record("NB", "PASS", `tab on localhost: badge "${withNotes.text}" on plate ${withNotes.color}, tooltip "${withNotes.title}"; the tab beside it on 127.0.0.1 kept the global "${beside.text}" on ${beside.color} ("${beside.title}"); its box listed only "1 note for all sites"; localhost's box listed its two notes newest first, then the all-sites one. Navigating the other tab into localhost gave it "${moved.text}", back out the global "${back.text}"; a third note made "${three.text}"; Focus on showed "${dot.text}", lifted "3" again; setting off: "${off.text}" (global); tab-count badge Off with the setting on: "${countOff.text}" on the notes tab and "" elsewhere; notes deleted: "${cleared.text}" on ${cleared.color}.`);
+      } catch (e) {
+        record("NB", "FAIL", e.message);
+      } finally {
+        await ev(() => self.liftFocus()).catch(() => {});
+        await appPage.evaluate(() => window.TabVaultApp.saveSettings({ notesBadge: true, badge: "total" })).catch(() => {});
+        await clearNotes().catch(() => {});
+        if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // NC. The dashboard's Notes section: hidden without notes, then "4 notes · 2 sites", collapsed;
+    // opened, the All sites group first and the sites by name, newest first; Edit changes the text
+    // (Enter saves); Delete, then Undo brings the same note back; Open site goes to the open tab of
+    // that site; the search box filters by text and by site; the three chips; New note from the
+    // section header (All sites) and from the menu (a typed site); the length limit's message.
+    // ---------------------------------------------------------------
+    if (want("NC")) {
+      let winId = null;
+      try {
+        await resetUi();
+        await clearNotes();
+        await waitFor(async () => appPage.$eval("#notes", (n) => n.hidden), { timeout: 5000 });
+        const tabs = await makeWindow([`${BASE}/one.html?nc=front`, `${LOCAL_127}/two.html?nc=site`]);
+        winId = tabs[0].windowId;
+        await appPage.evaluate(() => window.TabVaultApp.refresh());
+        const seeds = [
+          { text: "Ask Faisal about the release branch", scope: "site", host: "github.com", title: "Pull requests" },
+          { text: "Use the work account", scope: "site", host: "github.com" },
+          { text: "Chapter 6 slides are the ones in the exam", scope: "site", host: "127.0.0.1" },
+          { text: "Renew the domain before the 20th", scope: "all" },
+        ];
+        for (const s of seeds) { const r = await addNote(s); assert(r.ok, `seed ${s.text}: ${JSON.stringify(r)}`); await new Promise((res) => setTimeout(res, 15)); }
+        await waitFor(async () => appPage.$eval("#notes", (n) => !n.hidden), { timeout: 5000 });
+        const summary = await waitForTextContains(appPage, "#notes-count", "4 notes", 5000);
+        assert(summary === "4 notes · 2 sites", `summary "${summary}"`);
+        assert(await appPage.$eval("#notes-list", (n) => n.hidden), "the section is open by default");
+        await appPage.click("#notes-toggle");
+        const groupsOf = () => appPage.$$eval("#notes-list .ngroup", (gs) => gs.map((g) => [g.dataset.site, [...g.querySelectorAll(".ntext")].map((x) => x.textContent)]));
+        const groups = await groupsOf();
+        assert(JSON.stringify(groups) === JSON.stringify([["all", [seeds[3].text]], ["127.0.0.1", [seeds[2].text]], ["github.com", [seeds[1].text, seeds[0].text]]]), `groups: ${JSON.stringify(groups)}`);
+        const stored = await notesList();
+        const idOf = (text) => stored.find((n) => n.text === text).id;
+        const metaOf = (id) => appPage.$eval(`.nrow[data-note="${id}"] .nmeta`, (n) => n.textContent);
+        const metaTitle = await metaOf(idOf(seeds[0].text));
+        const metaAll = await metaOf(idOf(seeds[3].text));
+        assert(metaTitle.includes("Today") && metaTitle.includes('written on "Pull requests"') && metaAll.includes("shown on every site"), `meta lines: "${metaTitle}" / "${metaAll}"`);
+        const acts = await appPage.$$eval(`.nrow[data-note="${idOf(seeds[3].text)}"] .nacts button`, (bs) => bs.map((b) => b.textContent));
+        const actsSite = await appPage.$$eval(`.nrow[data-note="${idOf(seeds[0].text)}"] .nacts button`, (bs) => bs.map((b) => b.textContent));
+        assert(acts.join() === "Edit,Delete" && actsSite.join() === "Open site,Edit,Delete", `actions: ${acts.join()} / ${actsSite.join()}`);
+
+        // Edit.
+        const editId = idOf(seeds[1].text);
+        await appPage.click(`.nrow[data-note="${editId}"] .n-edit`);
+        await appPage.waitForSelector("#dialog #note-text");
+        assert((await appPage.$eval("#note-text", (n) => n.value)) === seeds[1].text, "the edit box does not hold the note's text");
+        await appPage.fill("#note-text", "Use the work account here, not the personal one");
+        await appPage.press("#note-text", "Enter");
+        const edited = await waitFor(async () => { const n = (await notesList()).find((x) => x.id === editId); return n && n.text.includes("not the personal one") ? n : null; }, { timeout: 5000 });
+        assert(edited.updatedAt >= edited.createdAt && edited.host === "github.com" && edited.scope === "site", `edited note: ${JSON.stringify(edited)}`);
+        await waitFor(async () => appPage.$eval("#dialog-backdrop", (n) => n.hidden), { timeout: 5000 });
+        await waitFor(async () => (await appPage.$eval(`.nrow[data-note="${editId}"] .ntext`, (n) => n.textContent)).includes("not the personal one"), { timeout: 5000 });
+
+        // Delete, then Undo.
+        const delId = idOf(seeds[2].text);
+        const before = (await notesList()).find((n) => n.id === delId);
+        await appPage.click(`.nrow[data-note="${delId}"] .n-delete`);
+        await waitFor(async () => (await notesList()).length === 3, { timeout: 5000 });
+        const undoText = await waitForTextContains(appPage, "#notes-list .nundo", "deleted", 5000);
+        assert(!(await appPage.$(`.nrow[data-note="${delId}"]`)), "the deleted note is still listed");
+        await appPage.click("#notes-undo");
+        const restored = await waitFor(async () => (await notesList()).find((n) => n.id === delId) || null, { timeout: 5000 });
+        assert(JSON.stringify(restored) === JSON.stringify(before), `restored note: ${JSON.stringify(restored)} vs ${JSON.stringify(before)}`);
+        await appPage.waitForSelector(`.nrow[data-note="${delId}"]`, { timeout: 5000 });
+        assert(!(await appPage.$("#notes-undo")), "Undo is still offered after it was used");
+
+        // The search box matches the text and the site.
+        await appPage.fill("#search", "faisal");
+        const byText = await waitForTextContains(appPage, "#notes-count", "1 of", 5000);
+        const rowsText = await appPage.$$eval("#notes-list .ntext", (ns) => ns.map((n) => n.textContent));
+        assert(byText === "1 of 4 notes · 2 sites" && rowsText.length === 1 && rowsText[0] === seeds[0].text, `search by text: "${byText}" ${JSON.stringify(rowsText)}`);
+        await appPage.fill("#search", "GitHub");
+        await waitForTextContains(appPage, "#notes-count", "2 of", 5000);
+        const rowsSite = await appPage.$$eval("#notes-list .nrow", (ns) => ns.length);
+        assert(rowsSite === 2, `search by site: ${rowsSite} rows`);
+        await appPage.fill("#search", "zzzznothing");
+        await waitForTextContains(appPage, "#notes-count", "0 of", 5000);
+        await appPage.fill("#search", "");
+        await waitFor(async () => (await appPage.$eval("#notes-count", (n) => n.textContent)) === "4 notes · 2 sites", { timeout: 5000 });
+
+        // The chips.
+        await appPage.click('.nchip[data-filter="all"]');
+        const onlyAll = (await groupsOf()).map((g) => g[0]);
+        await appPage.click('.nchip[data-filter="site"]');
+        const onlySites = (await groupsOf()).map((g) => g[0]);
+        await appPage.click('.nchip[data-filter="everything"]');
+        const everything = (await groupsOf()).map((g) => g[0]);
+        assert(onlyAll.join() === "all" && onlySites.join() === "127.0.0.1,github.com" && everything.join() === "all,127.0.0.1,github.com", `chips: ${onlyAll.join()} | ${onlySites.join()} | ${everything.join()}`);
+
+        // Open site: the open tab of that site comes to the front; no tab is opened.
+        const countBefore = (await ev(() => chrome.tabs.query({}))).length;
+        assert(!(await tabNow(tabs[1].id)).active, "the 127.0.0.1 tab is already in front");
+        await appPage.click(`.nrow[data-note="${delId}"] .n-open`);
+        await waitFor(async () => (await ev(() => chrome.tabs.query({ active: true }))).some((t) => String(t.url).startsWith("http://127.0.0.1")), { timeout: 5000 });
+        const countAfter = (await ev(() => chrome.tabs.query({}))).length;
+        assert(countAfter === countBefore, `Open site opened a tab: ${countBefore} -> ${countAfter}`);
+        await appPage.bringToFront();
+
+        // New note: the section header (All sites by default, Enter saves) and the menu (a typed site).
+        await appPage.click("#notes-new");
+        await appPage.waitForSelector("#dialog #note-text");
+        assert(await appPage.$eval("#note-scope-all", (n) => n.checked), "New note does not start on All sites");
+        await appPage.click("#note-save");
+        const emptyErr = await waitForTextContains(appPage, "#note-error", "Write something", 3000);
+        await appPage.fill("#note-text", "From the section header");
+        await appPage.press("#note-text", "Enter");
+        const fromHeader = await waitFor(async () => (await notesList()).find((n) => n.text === "From the section header") || null, { timeout: 5000 });
+        assert(fromHeader.scope === "all" && fromHeader.host === "", `header note: ${JSON.stringify(fromHeader)}`);
+        await waitFor(async () => appPage.$eval("#dialog-backdrop", (n) => n.hidden), { timeout: 5000 });
+        await openMenuItem("#btn-note");
+        await appPage.waitForSelector("#dialog #note-text");
+        await appPage.fill("#note-text", "From the menu");
+        await appPage.fill("#note-site", "WWW.Example.com");
+        assert(await appPage.$eval("#note-scope-site", (n) => n.checked), "typing a site did not choose the site");
+        await appPage.click("#note-save");
+        const fromMenu = await waitFor(async () => (await notesList()).find((n) => n.text === "From the menu") || null, { timeout: 5000 });
+        assert(fromMenu.scope === "site" && fromMenu.host === "example.com" && !("title" in fromMenu), `menu note: ${JSON.stringify(fromMenu)}`);
+        await waitFor(async () => (await appPage.$eval("#notes-count", (n) => n.textContent)) === "6 notes · 3 sites", { timeout: 5000 });
+
+        // The limits answer with a clear message and store nothing.
+        const tooLong = await addNote({ text: "x".repeat(2001), scope: "all" });
+        const noSite = await addNote({ text: "no site", scope: "site", host: "not a host" });
+        assert(!tooLong.ok && tooLong.error.includes("2,000") && !noSite.ok && (await notesList()).length === 6, `limits: ${JSON.stringify([tooLong, noSite])}`);
+        record("NC", "PASS", `hidden with no notes, then "${summary}", collapsed; groups ${JSON.stringify(groups.map((g) => [g[0], g[1].length]))} with the All sites group first; meta "${metaTitle}" and "${metaAll}"; Edit saved on Enter and kept site and scope; Delete showed "${undoText.trim()}" and Undo restored the same note (id, dates); search "faisal" -> "${byText}", "GitHub" -> 2 rows, no match -> 0; chips: ${onlyAll.join()} | ${onlySites.join()} | ${everything.join()}; Open site focused the open 127.0.0.1 tab (${countBefore} tabs before and after); New note from the header saved for all sites (empty: "${emptyErr.trim()}"), from the menu for "${fromMenu.host}" (typed WWW.Example.com); 2,001 characters refused: "${tooLong.error}".`);
+      } catch (e) {
+        record("NC", "FAIL", e.message);
+      } finally {
+        await clearNotes().catch(() => {});
+        if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // ND. Where the box cannot be injected. On a chrome:// page the command calls
+    // chrome.sidePanel.open synchronously (stubbed: Playwright cannot drive the panel) and leaves
+    // a request; the ?panel=1 page of that window opens the note box on All sites and saves there.
+    // A protected web page (the Web Store's address) hands its site to the panel. When the panel
+    // does not open, or the page refuses the script, the dashboard opens in a new tab with the
+    // box. Pressed on the TabVault page itself, that page opens the box. An incognito tab: nothing.
+    // ---------------------------------------------------------------
+    if (want("ND")) {
+      const extra = [];
+      try {
+        await resetUi();
+        await clearNotes();
+        const ownTab = await appPage.evaluate(() => chrome.tabs.getCurrent());
+        const ownWindow = ownTab.windowId;
+        const chromeTab = await ev((w) => chrome.tabs.create({ windowId: w, url: "chrome://version/", active: false }), ownWindow);
+        extra.push(chromeTab.id);
+        const loaded = await waitFor(async () => { const t = await tabNow(chromeTab.id); return t.status === "complete" && String(t.url).startsWith("chrome://") ? t : null; }, { timeout: 10000 });
+        const withPanelStub = (tab, fail) => ev(async ({ t, bad }) => {
+          const real = chrome.sidePanel.open;
+          const calls = [];
+          chrome.sidePanel.open = (opts) => { calls.push(opts); return bad ? Promise.reject(new Error("no panel here")) : Promise.resolve(); };
+          try {
+            const p = self.runQuickNote(t);
+            const syncCalls = calls.slice(); // read before any await: the call must be synchronous
+            const reply = await p;
+            const { noteRequest } = await chrome.storage.session.get("noteRequest");
+            return { reply, syncCalls, stubbed: chrome.sidePanel.open !== real, request: noteRequest };
+          } finally { chrome.sidePanel.open = real; }
+        }, { t: tab, bad: Boolean(fail) });
+
+        const onChrome = await withPanelStub(loaded, false);
+        assert(onChrome.stubbed, "chrome.sidePanel.open could not be stubbed in the worker");
+        assert(onChrome.reply.mode === "panel" && onChrome.syncCalls.length === 1 && onChrome.syncCalls[0].windowId === ownWindow, `chrome:// page: ${JSON.stringify(onChrome)}`);
+        assert(onChrome.request.kind === "write" && onChrome.request.target === "panel" && onChrome.request.host === "" && onChrome.request.title === "" && onChrome.request.windowId === ownWindow, `request: ${JSON.stringify(onChrome.request)}`);
+        const panelTab = await ev(({ w, u }) => chrome.tabs.create({ windowId: w, url: u, active: false }), { w: ownWindow, u: `${ownPrefix}app/index.html?panel=1` });
+        extra.push(panelTab.id);
+        const panelPage = await notePage("index.html?panel=1");
+        attachPageListeners(panelPage);
+        await panelPage.waitForSelector("#dialog #note-text", { timeout: 10000 });
+        const panelStart = await panelPage.evaluate(() => ({ all: document.getElementById("note-scope-all").checked, siteField: Boolean(document.getElementById("note-site")), layout: document.documentElement.dataset.layout, focus: document.activeElement.id }));
+        assert(panelStart.all && panelStart.siteField && panelStart.layout === "panel" && panelStart.focus === "note-text", `panel box: ${JSON.stringify(panelStart)}`);
+        await panelPage.fill("#note-text", "Written from a chrome page");
+        await panelPage.press("#note-text", "Enter");
+        const fromChrome = await waitFor(async () => (await notesList()).find((n) => n.text === "Written from a chrome page") || null, { timeout: 5000 });
+        assert(fromChrome.scope === "all" && fromChrome.host === "", `note from the chrome page: ${JSON.stringify(fromChrome)}`);
+
+        // A page Chrome protects but that has a site (the Web Store): the panel box is scoped to it.
+        await new Promise((r) => setTimeout(r, 30));
+        const store = await withPanelStub({ id: chromeTab.id, windowId: ownWindow, url: "https://chromewebstore.google.com/detail/x", status: "complete", incognito: false, title: "Store page" }, false);
+        assert(store.reply.mode === "panel" && store.request.host === "chromewebstore.google.com" && store.request.title === "Store page", `web store: ${JSON.stringify(store)}`);
+        await panelPage.waitForSelector("#dialog #note-host", { timeout: 10000 });
+        const scoped = await panelPage.evaluate(() => ({ host: document.getElementById("note-host").textContent, site: document.getElementById("note-scope-site").checked, siteField: Boolean(document.getElementById("note-site")) }));
+        assert(scoped.host === "chromewebstore.google.com" && scoped.site && !scoped.siteField, `scoped panel box: ${JSON.stringify(scoped)}`);
+        await panelPage.fill("#note-text", "Check the listing text");
+        await panelPage.click("#note-save");
+        const fromStore = await waitFor(async () => (await notesList()).find((n) => n.text === "Check the listing text") || null, { timeout: 5000 });
+        assert(fromStore.scope === "site" && fromStore.host === "chromewebstore.google.com" && fromStore.title === "Store page", `note from the store page: ${JSON.stringify(fromStore)}`);
+
+        // The panel does not open: the dashboard in a new tab, with the box.
+        const tabsBefore = (await ev(() => chrome.tabs.query({}))).map((t) => t.id);
+        const noPanel = await withPanelStub(loaded, true);
+        assert(noPanel.reply.mode === "page" && noPanel.reply.why.includes("no panel here") && noPanel.request.target === "page", `panel refused: ${JSON.stringify(noPanel)}`);
+        const fallbackPage = await notePage(`index.html?note=${noPanel.request.at}`);
+        attachPageListeners(fallbackPage);
+        await fallbackPage.waitForSelector("#dialog #note-text", { timeout: 10000 });
+        const fbFocus = await fallbackPage.evaluate(() => document.activeElement.id);
+        assert(fbFocus === "note-text", `dashboard fallback focus: ${fbFocus}`);
+        for (const t of await ev(() => chrome.tabs.query({}))) if (!tabsBefore.includes(t.id)) extra.push(t.id);
+
+        // The page refuses the script (a PDF viewer, a file page without access): the same fallback.
+        const web = await ev(({ w, u }) => chrome.tabs.create({ windowId: w, url: u, active: false }), { w: ownWindow, u: `${BASE}/one.html?nd=refuses` });
+        extra.push(web.id);
+        const webTab = await waitFor(async () => { const t = await tabNow(web.id); return t.status === "complete" && t.url.includes("nd=refuses") ? t : null; }, { timeout: 10000 });
+        const tabsBefore2 = (await ev(() => chrome.tabs.query({}))).map((t) => t.id);
+        const refused = await ev(async (t) => {
+          const real = chrome.scripting.executeScript;
+          chrome.scripting.executeScript = () => Promise.reject(new Error("Cannot access contents of the page."));
+          try { return { reply: await self.runQuickNote(t), stubbed: chrome.scripting.executeScript !== real }; } finally { chrome.scripting.executeScript = real; }
+        }, webTab);
+        assert(refused.stubbed && refused.reply.mode === "page" && refused.reply.why.includes("refused"), `script refused: ${JSON.stringify(refused)}`);
+        const refusedPage = await waitFor(async () => context.pages().find((p) => p.url().includes("index.html?note=") && p !== fallbackPage) || null, { timeout: 10000 });
+        attachPageListeners(refusedPage);
+        await refusedPage.waitForSelector("#dialog #note-host", { timeout: 10000 });
+        const refusedHost = await refusedPage.$eval("#note-host", (n) => n.textContent);
+        assert(refusedHost === "localhost", `dashboard fallback keeps the site: ${refusedHost}`);
+        for (const t of await ev(() => chrome.tabs.query({}))) if (!tabsBefore2.includes(t.id)) extra.push(t.id);
+
+        // Pressed while the TabVault page is in front: that page opens the box. Incognito: nothing.
+        await appPage.bringToFront();
+        const own = await quickNote(await tabNow(ownTab.id));
+        assert(own.mode === "own", `on the TabVault page: ${JSON.stringify(own)}`);
+        await appPage.waitForSelector("#dialog #note-text", { timeout: 10000 });
+        await resetUi();
+        const requestBefore = await ev(() => chrome.storage.session.get("noteRequest").then((r) => r.noteRequest.at));
+        const priv = await quickNote({ id: webTab.id, windowId: ownWindow, url: webTab.url, status: "complete", incognito: true, title: "private" });
+        const requestAfter = await ev(() => chrome.storage.session.get("noteRequest").then((r) => r.noteRequest.at));
+        assert(priv.mode === "none" && requestAfter === requestBefore && (await boxState(webTab.id)) === null, `incognito: ${JSON.stringify(priv)}`);
+        record("ND", "PASS", `on chrome://version the command called sidePanel.open({windowId: ${ownWindow}}) synchronously (stub) and left a panel request with no site; the ?panel=1 page opened the box on All sites with focus in the text area and saved "${fromChrome.text}" (scope ${fromChrome.scope}); a Web Store address handed the panel its site: box scoped to ${scoped.host}, saved with title "${fromStore.title}"; sidePanel.open rejecting -> mode page ("${noPanel.reply.why}"), a dashboard tab ?note= with the box focused; executeScript rejecting -> mode page ("${refused.reply.why}"), box scoped to ${refusedHost}; on the TabVault page -> mode own, its dialog opened; an incognito tab -> mode none, no request, no box.`);
+      } catch (e) {
+        record("ND", "FAIL", e.message);
+      } finally {
+        await clearNotes().catch(() => {});
+        for (const id of extra) await ev((tid) => chrome.tabs.remove(tid), id).catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // NE. Backup: the Export dialog says how many notes the JSON of this session carries and the
+    // downloaded file holds them; in a second browser with a clean profile, Import (the pasted
+    // file) offers "Add 3 notes", adds them through the worker, and a second import adds none. An
+    // export from before 1.8 (no notes key) imports as it always did; a file with notes and no
+    // window offers the notes and no chooser.
+    // ---------------------------------------------------------------
+    if (want("NE")) {
+      let clean = null;
+      const CLEAN_DIR = path.join(ROOT, "userdata-clean");
+      try {
+        await resetUi();
+        await clearNotes();
+        const seeds = [
+          { text: "Ask Faisal about the release branch", scope: "site", host: "github.com", title: "Pull requests" },
+          { text: "Line one" + NL + "line two", scope: "site", host: "study.yazeed.si" },
+          { text: "Renew the domain before the 20th", scope: "all" },
+        ];
+        for (const s of seeds) { const r = await addNote(s); assert(r.ok, `seed: ${JSON.stringify(r)}`); }
+        await waitFor(async () => (await appPage.evaluate(() => window.TabVaultApp.getNotes().length)) === 3, { timeout: 5000 });
+        await appPage.evaluate(() => window.TabVaultApp.refresh());
+        await openMenuItem("#btn-export");
+        await waitForTextContains(appPage, "#export-info", "3 notes", 8000);
+        // Only the JSON file carries the notes: the Markdown format names none.
+        await appPage.check("#export-format-markdown");
+        await waitFor(async () => { const t = await appPage.$eval("#export-info", (n) => n.textContent); return t.includes(".md") && !t.includes("notes"); }, { timeout: 5000 });
+        await appPage.check("#export-format-json");
+        const info = await waitForTextContains(appPage, "#export-info", "3 notes", 8000);
+        await waitFor(async () => appPage.$eval("#export-download", (n) => !n.disabled && n.textContent === "Download JSON"));
+        const downloadPromise = appPage.waitForEvent("download");
+        await appPage.click("#export-download");
+        const download = await downloadPromise;
+        const file = path.join(DOWNLOAD_DIR, "ne-" + download.suggestedFilename());
+        await download.saveAs(file);
+        const text = fs.readFileSync(file, "utf8");
+        const json = JSON.parse(text);
+        const original = await notesList();
+        assert(json.schema === 1 && json.windows.length > 0, `export: schema ${json.schema}, ${json.windows.length} windows`);
+        assert(canon(json.notes) === canon(original), `exported notes: ${JSON.stringify(json.notes)} stored: ${JSON.stringify(original)}`);
+        await resetUi();
+
+        fs.rmSync(CLEAN_DIR, { recursive: true, force: true });
+        clean = await chromium.launchPersistentContext(CLEAN_DIR, {
+          headless: HEADLESS,
+          ...(HEADLESS ? { channel: "chromium" } : {}),
+          args: [`--disable-extensions-except=${EXT_DIR}`, `--load-extension=${EXT_DIR}`, ...(HEADLESS ? ["--screen-info={0,0 1920x1200}"] : [])],
+        });
+        const cleanWorker = clean.serviceWorkers()[0] || (await clean.waitForEvent("serviceworker", { timeout: 10000 }));
+        const cleanNotes = () => cleanWorker.evaluate(() => chrome.storage.local.get("notes").then((r) => r.notes || []));
+        const cleanPage = await clean.newPage();
+        attachPageListeners(cleanPage);
+        await cleanPage.goto(`chrome-extension://${new URL(cleanWorker.url()).host}/app/index.html`);
+        await cleanPage.waitForSelector("#btn-more");
+        assert((await cleanNotes()).length === 0 && (await cleanPage.$eval("#notes", (n) => n.hidden)), "the clean profile already has notes");
+        const paste = async (t) => {
+          await cleanPage.click("#btn-more");
+          await cleanPage.click("#btn-import");
+          await cleanPage.waitForSelector("#import-paste");
+          await cleanPage.fill("#import-paste", t);
+        };
+        const closeImport = async () => { await cleanPage.keyboard.press("Escape"); await waitFor(async () => cleanPage.$eval("#dialog-backdrop", (n) => n.hidden)); };
+
+        await paste(text);
+        await cleanPage.waitForSelector("#import-notes", { timeout: 8000 });
+        const offer = await cleanPage.$eval("#import-notes", (n) => n.textContent);
+        assert(offer === "Add 3 notes", `offer "${offer}"`);
+        assert((await cleanNotes()).length === 0, "notes were added before the button");
+        await cleanPage.click("#import-notes");
+        const added = await waitForTextContains(cleanPage, "#import-notes-result", "Added", 8000);
+        const imported = await cleanNotes();
+        assert(added.startsWith("Added 3 notes") && canon(imported) === canon(original), `imported: ${added} ${JSON.stringify(imported)}`);
+        await closeImport();
+        await waitFor(async () => (await cleanPage.$eval("#notes-count", (n) => n.textContent)) === "3 notes · 2 sites", { timeout: 5000 });
+
+        await paste(text);
+        await cleanPage.waitForSelector("#import-notes", { timeout: 8000 });
+        await cleanPage.click("#import-notes");
+        const again = await waitForTextContains(cleanPage, "#import-notes-result", "already there", 8000);
+        assert((await cleanNotes()).length === 3, "a second import added notes");
+        await closeImport();
+
+        const old = { ...json };
+        delete old.notes;
+        await paste(JSON.stringify(old));
+        await cleanPage.waitForSelector("#import-summary", { timeout: 8000 });
+        const oldOffer = await cleanPage.$("#import-notes");
+        const oldRestore = await cleanPage.$('#dialog button:has-text("Restore selected windows")');
+        assert(!oldOffer && oldRestore, "an export without notes did not import as before");
+        await closeImport();
+
+        await paste(JSON.stringify({ schema: 1, windows: [], notes: [{ id: "only1", text: "Only a note", scope: "all", host: "", createdAt: 5, updatedAt: 5 }] }));
+        await cleanPage.waitForSelector("#import-notes", { timeout: 8000 });
+        const onlySummary = await cleanPage.$eval("#import-summary", (n) => n.textContent);
+        const onlyRestore = await cleanPage.$('#dialog button:has-text("Restore selected windows")');
+        assert(onlySummary.includes("no windows") && !onlyRestore, `notes-only file: "${onlySummary}"`);
+        await cleanPage.click("#import-notes");
+        await waitFor(async () => (await cleanNotes()).length === 4, { timeout: 5000 });
+        await closeImport();
+        record("NE", "PASS", `Export said "${info.trim()}" and the JSON (${path.basename(file)}, schema ${json.schema}) holds the 3 notes as stored; the Markdown format names none. Clean profile: Import offered "${offer}", the click answered "${added.trim()}" and storage equals the original (ids, text with its line break, sites, title, dates); a second import: "${again.trim()}"; the same file without its notes key showed the window chooser and no notes offer; a notes-only file said "${onlySummary}" and added its note.`);
+      } catch (e) {
+        record("NE", "FAIL", e.message);
+      } finally {
+        if (clean) await clean.close().catch(() => {});
+        fs.rmSync(CLEAN_DIR, { recursive: true, force: true });
+        await clearNotes().catch(() => {});
         await appPage.bringToFront().catch(() => {});
         await resetUi().catch(() => {});
       }
