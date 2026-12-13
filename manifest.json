@@ -27,7 +27,7 @@
       "description": "Focus this window: veil every other window (again to lift)"
     },
     "quick-note": {
-      "suggested_key": { "default": "Alt+Shift+Q" },
+      "suggested_key": { "default": "Alt+N", "mac": "Alt+Shift+N" },
       "description": "Quick note for the site you are on"
     }
   },

@@ -3709,7 +3709,7 @@ async function main() {
     // ---------------------------------------------------------------
     // NH. The Quick note key is read from Chrome, never from memory (1.8.1). 1.8.0 suggested
     // Alt+Shift+N, which Chrome keeps for split view, so the command had no key at all. The new
-    // default must be bound in this Chromium at install; the ? panel, the menu and the palette show
+    // default (Alt+N; a Mac keeps Alt+Shift+N, free there) must be bound in this Chromium at install; the ? panel, the menu and the palette show
     // what chrome.commands.getAll() answers; with no key (getAll stubbed in the page) they say so
     // and name chrome://extensions/shortcuts, and the Notes section's one line opens that page.
     // ---------------------------------------------------------------
@@ -3722,7 +3722,7 @@ async function main() {
         step = "the keys Chrome gave at install";
         const live = await ev(() => chrome.commands.getAll());
         const keyOf = (name) => { const c = live.find((x) => x.name === name); return c ? c.shortcut || "" : null; };
-        assert(keyOf("quick-note") === "Alt+Shift+Q", `quick-note is bound to "${keyOf("quick-note")}", not Alt+Shift+Q: ${JSON.stringify(live)}`);
+        assert(keyOf("quick-note") === "Alt+N", `quick-note is bound to "${keyOf("quick-note")}", not Alt+N: ${JSON.stringify(live)}`);
         await appPage.evaluate(() => window.TabVaultApp.refreshCommandKeys());
 
         step = "the ? panel shows the live keys";
@@ -3731,7 +3731,7 @@ async function main() {
         await waitForTextContains(appPage, "#dialog h2", "Keyboard shortcuts");
         const noteRow = await panelRow("quick-note");
         const openRow = await panelRow("open-tabvault");
-        assert(noteRow.keys === "Alt+Shift+Q" && !noteRow.label.includes("No key is set"), `quick-note row: ${JSON.stringify(noteRow)}`);
+        assert(noteRow.keys === "Alt+N" && !noteRow.label.includes("No key is set"), `quick-note row: ${JSON.stringify(noteRow)}`);
         const openKey = keyOf("open-tabvault");
         if (openKey) assert(openRow.keys === openKey, `open-tabvault row shows ${openRow.keys}, Chrome says ${openKey}`);
         else assert(openRow.keys === "no key" && openRow.label.endsWith("No key is set: choose one at chrome://extensions/shortcuts"), `open-tabvault has no key, the row says ${JSON.stringify(openRow)}`);
@@ -3742,7 +3742,7 @@ async function main() {
         const menuKey = (name) => appPage.$eval(`#more-menu kbd[data-command="${name}"]`, (k) => ({ text: k.textContent, hidden: k.hidden }));
         const m1 = await menuKey("quick-note");
         const f1 = await menuKey("focus-window");
-        assert(m1.text === "Alt+Shift+Q" && !m1.hidden, `menu, New note: ${JSON.stringify(m1)}`);
+        assert(m1.text === "Alt+N" && !m1.hidden, `menu, New note: ${JSON.stringify(m1)}`);
         assert(f1.text === keyOf("focus-window") && f1.hidden === !keyOf("focus-window"), `menu, Focus: ${JSON.stringify(f1)}, Chrome says "${keyOf("focus-window")}"`);
         const paletteKeys = async () => {
           await appPage.evaluate(() => window.TabVaultApp.openPalette());
@@ -3752,7 +3752,7 @@ async function main() {
           return got;
         };
         const p1 = await paletteKeys();
-        assert(p1 === "Alt+Shift+Q", `palette, New note: ${p1}`);
+        assert(p1 === "Alt+N", `palette, New note: ${p1}`);
 
         step = "with no key: the toast, the panel, the menu";
         await appPage.evaluate(async () => {
@@ -3792,8 +3792,8 @@ async function main() {
         await appPage.evaluate(async () => { chrome.commands.getAll = window.__e2eGetAll; await window.TabVaultApp.refreshCommandKeys(); });
         await waitFor(async () => !(await appPage.$("#notes-key-hint")));
         const m3 = await menuKey("quick-note");
-        assert(m3.text === "Alt+Shift+Q" && !m3.hidden, `menu after the key came back: ${JSON.stringify(m3)}`);
-        record("NH", "PASS", `Chromium gave quick-note Alt+Shift+Q at install (focus-window "${keyOf("focus-window")}", open-tabvault "${openKey || "no key"}"); the ? panel, the menu and the palette showed the live keys (open-tabvault row: "${openRow.keys}"); with quick-note unbound (getAll stubbed in the page) the toast, the panel row and the Notes line named chrome://extensions/shortcuts, the menu and the palette showed no key, and the line's button opened that page; with the key back the line was gone.`);
+        assert(m3.text === "Alt+N" && !m3.hidden, `menu after the key came back: ${JSON.stringify(m3)}`);
+        record("NH", "PASS", `Chromium gave quick-note Alt+N at install (focus-window "${keyOf("focus-window")}", open-tabvault "${openKey || "no key"}"); the ? panel, the menu and the palette showed the live keys (open-tabvault row: "${openRow.keys}"); with quick-note unbound (getAll stubbed in the page) the toast, the panel row and the Notes line named chrome://extensions/shortcuts, the menu and the palette showed no key, and the line's button opened that page; with the key back the line was gone.`);
       } catch (e) {
         record("NH", "FAIL", `${step}: ${e.message}`);
       } finally {
