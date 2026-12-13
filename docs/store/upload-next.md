@@ -2,15 +2,17 @@
 
 Written 2026-11-19 for the owner. The store shows **1.4.1.4**. 1.5.0 and 1.6.0 are tagged and zipped but were never uploaded; 1.7.0 "Tidy" is built on branch `feat/tidy-1.7` and waits for Naqid's review and its tag.
 
-## 1.8.0 "Quick note" (added 2026-12-11; built on `feat/quick-note-1.8`, not reviewed, not tagged)
+## 1.8.1 "Quick note" with a key that works (added 2026-12-13; built on `fix/quick-note-shortcut`, not reviewed, not tagged)
 
-When 1.8.0 has been reviewed and tagged it replaces 1.7.0 as the zip to upload (it holds everything below). It adds one required permission, `activeTab`, which shows **no warning**: nothing is asked at install or at the update. What to paste and the store-form text for `activeTab` are in section 19 of `docs/store/listing.md`. Five more lines to tick in real Chrome first:
+1.8.1 replaces 1.8.0 as the zip to upload (it holds everything below). 1.8.0's shortcut, Alt+Shift+N, is Chrome's own split-view key on Windows and Linux, and Chrome gives an extension no key it uses itself, so Quick note had no key at all. The key is now **Alt+N** (Option+Shift+N on a Mac). Someone who already has 1.8.0 gets the new key by the update itself, unless they chose a key of their own or another extension holds Alt+N; the place to see or set it is `chrome://extensions/shortcuts`, and TabVault's ? panel shows the key Chrome really gave. Like 1.8.0 it adds one required permission, `activeTab`, which shows **no warning**: nothing is asked at install or at the update. What to paste is in sections 19 and 20 of `docs/store/listing.md`. Seven more lines to tick in real Chrome first:
 
-11. [ ] `chrome://extensions/shortcuts`: "Quick note for the site you are on" is bound to Alt+Shift+N.
-12. [ ] On a normal web page press Alt+Shift+N: the box opens at the top right with no prompt. Type a note, Enter: it closes. The TabVault icon on that tab now shows 1 on a dark plate; another site's tab still shows the tab count. Point at the icon: "1 note for <site>".
-13. [ ] Press Alt+Shift+N again on that site: the note is listed above the text area. Tab, Space, type, Enter: a note for all sites. On another site the shortcut shows it under "1 note for all sites".
-14. [ ] On `chrome://extensions` and on the Chrome Web Store press Alt+Shift+N: the side panel opens with the note box. On a PDF tab: the TabVault page opens in a new tab with the box.
-15. [ ] TabVault page: the Notes section lists them by site; Edit, Delete then Undo, the search box finds a note. ⋯, Export, Download JSON; ⋯, Import that file, press Add notes: "Every note in this file is already there". About shows 1.8.0.
+11. [ ] `chrome://extensions/shortcuts`: "Quick note for the site you are on" is bound to Alt+N.
+12. [ ] On a normal web page press Alt+N: the box opens at the top right with no prompt, and split view does not open. Type a note, Enter: it closes. The TabVault icon on that tab now shows 1 on a dark plate; another site's tab still shows the tab count. Point at the icon: "1 note for <site>".
+13. [ ] Press Alt+N again on that site: the note is listed above the text area. Tab, Space, type, Enter: a note for all sites. On another site the shortcut shows it under "1 note for all sites".
+14. [ ] On `chrome://extensions` and on the Chrome Web Store press Alt+N: the side panel opens with the note box. On a PDF tab: the TabVault page opens in a new tab with the box.
+15. [ ] TabVault page: the Notes section lists them by site; Edit, Delete then Undo, the search box finds a note. ⋯, Export, Download JSON; ⋯, Import that file, press Add notes: "Every note in this file is already there". About shows 1.8.1.
+16. [ ] Switch the keyboard layout to Arabic and press Alt and the N key on a web page: the box still opens.
+17. [ ] TabVault page, press ?: the Quick note row shows Alt+N; the Open TabVault row says it has no key and names `chrome://extensions/shortcuts` (Chrome keeps Alt+Shift+T for itself on Windows). Give it a key there if you want one, come back: the row shows it.
 
 ## Which zip
 

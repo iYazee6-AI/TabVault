@@ -85,7 +85,7 @@ whatever the pages you have open happen to be.
   Quick note's frame, described next. Each is put there by one small script
   from inside the extension, and neither script reads anything from the
   page. Nothing else in TabVault touches a page.
-- **Quick note** (1.8, only when you press its shortcut, Alt+Shift+N by
+- **Quick note** (1.8, only when you press its shortcut, Alt+N by
   default) shows a small box at the top right of the page you are on, so
   you can type a note. Pressing the shortcut is what lets TabVault do that,
   on that one tab, through Chrome's `activeTab` permission; it happens at no

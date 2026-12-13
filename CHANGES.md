@@ -3,11 +3,39 @@
 TabVault's releases, newest first, written for the person who uses it. The
 decision log with the details is `docs/HISTORY.md`.
 
+## 1.8.1 — 2026-12-13 "Quick note's key"
+
+A fix: the Quick note shortcut now has a key that works, and it is shorter.
+
+- **Quick note is now Alt+N** (N for note). 1.8.0 asked Chrome for
+  Alt+Shift+N, but Chrome on Windows and Linux keeps that key for its own
+  split view, and Chrome never gives an extension a key it uses itself. So
+  the shortcut had no key at all, and pressing it opened split view. Alt+N
+  is not used by Chrome on Windows, Linux or ChromeOS (checked 2026-12-13).
+  On a Mac the key stays Option+Shift+N, which works there: Option+N is the
+  Mac keyboard's own key for typing ñ.
+- **If you already have 1.8.0** the update gives Quick note the new key by
+  itself when it had none or still had the old default. A key you chose
+  yourself is kept. If another extension already holds Alt+N, Quick note
+  stays without a key: set one at `chrome://extensions/shortcuts`.
+- **TabVault shows the key you really have.** The shortcuts panel (?), the
+  ⋯ menu and the palette read each browser shortcut from Chrome instead of
+  printing one from memory. When a shortcut has no key they say so and name
+  the page where you set it, and the Notes section has a one-line reminder
+  with a button that opens that page.
+- **Good to know.** While Alt+N belongs to Quick note, a web page that uses
+  Alt+N for something of its own no longer receives it. If that gets in
+  your way, pick another key at `chrome://extensions/shortcuts`.
+- **Found on the way, not changed.** Alt+Shift+T (Open TabVault) is Chrome's
+  own "focus the toolbar" key on Windows, Linux and ChromeOS, so that
+  shortcut has no key there until you set one; the shortcuts panel now says
+  so. Alt+Shift+F (Focus mode) is free everywhere.
+
 ## 1.8.0 — 2026-12-11 "Quick note"
 
 A place to leave yourself a note about a site, without leaving the page.
 
-- **Quick note.** Press **Alt+Shift+N** on any web page: a small box opens
+- **Quick note.** Press **Alt+Shift+N** (Alt+N since 1.8.1, see above) on any web page: a small box opens
   at the top right. Type, press Enter, done. The note is kept for that
   whole site (for example everything on github.com); the switch beside
   Save keeps it for **All sites** instead (Tab, then Space). Shift+Enter
