@@ -12,10 +12,12 @@ A fix: the Quick note shortcut now has a key that works, and it is shorter.
   split view, and Chrome never gives an extension a key it uses itself. So
   the shortcut had no key at all, and pressing it opened split view. Alt+N
   is not used by Chrome on Windows, Linux or ChromeOS (checked 2026-12-13).
-  On a Mac the key stays Option+Shift+N, which works there: Option+N is the
-  Mac keyboard's own key for typing ñ.
+  On a Mac the key stays Option+Shift+N: Option+N is the Mac keyboard's own
+  key for typing ñ. Option+Shift+N is free in Chrome for Mac (not yet tried
+  on a Mac); Chrome's Mac list puts split view on Command+Option+N.
 - **If you already have 1.8.0** the update gives Quick note the new key by
-  itself when it had none or still had the old default. A key you chose
+  itself when it had none or still had the old default (checked with a
+  local copy; a store update is on the checklist). A key you chose
   yourself is kept. If another extension already holds Alt+N, Quick note
   stays without a key: set one at `chrome://extensions/shortcuts`.
 - **TabVault shows the key you really have.** The shortcuts panel (?), the
@@ -24,12 +26,13 @@ A fix: the Quick note shortcut now has a key that works, and it is shorter.
   the page where you set it, and the Notes section has a one-line reminder
   with a button that opens that page.
 - **Good to know.** While Alt+N belongs to Quick note, a web page that uses
-  Alt+N for something of its own no longer receives it. If that gets in
+  Alt+N for something of its own no longer receives it (Option+Shift+N on a
+  Mac, including the character it types). If that gets in
   your way, pick another key at `chrome://extensions/shortcuts`.
 - **Found on the way, not changed.** Alt+Shift+T (Open TabVault) is Chrome's
   own "focus the toolbar" key on Windows, Linux and ChromeOS, so that
   shortcut has no key there until you set one; the shortcuts panel now says
-  so. Alt+Shift+F (Focus mode) is free everywhere.
+  so. Alt+Shift+F (Focus mode) is free in Chrome's lists for every platform.
 
 ## 1.8.0 — 2026-12-11 "Quick note"
 

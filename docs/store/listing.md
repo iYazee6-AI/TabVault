@@ -806,8 +806,9 @@ read 2026-12-13). A Mac keeps Option+Shift+N, which is free there and which
 What the update does for people who have 1.8.0 (Chromium's
 `command_service.cc`; measured in Chromium 158 with an unpacked copy): the
 new key is bound by itself when the command had no key or still had the old
-default; a key the user chose is kept; when another extension holds Alt+N the
-command stays without a key. The sentence to use wherever the key is named:
+default (checked with a local copy; a store update is on the checklist,
+item 18 of `docs/store/upload-next.md`); a key the user chose is kept; when
+another extension holds Alt+N the command stays without a key. The sentence to use wherever the key is named:
 
 ```
 Quick note's key is Alt+N (Option+Shift+N on a Mac). Chrome gives it only when nothing else uses it; see or change it at chrome://extensions/shortcuts. TabVault's shortcuts panel (?) shows the key you really have.
@@ -823,6 +824,10 @@ NEW IN 1.8.1
 • Quick note's key is now Alt+N (Option+Shift+N on a Mac). The first key, Alt+Shift+N, is Chrome's own split-view key on Windows and Linux, so it never opened the box there. The update sets the new key by itself unless you chose your own or another extension holds it; see or change it at chrome://extensions/shortcuts.
 • TabVault now shows the key each browser shortcut really has, and says where to set one when it has none.
 ```
+
+About the block's sentence "The update sets the new key by itself": it is
+checked with a local copy only; a store update is on the checklist (item 18
+of `docs/store/upload-next.md`).
 
 Known and not changed in this package: Alt+Shift+T (Open TabVault) is
 Chrome's focus-the-toolbar key on Windows, Linux and ChromeOS, so that
@@ -849,6 +854,8 @@ same list to tick):
 6. TabVault page: ?, the row "Quick note for the site you are on" shows
    Alt+N; the row "Open TabVault" says it has no key and where to set one
    (Windows, Linux); ⋯, About shows 1.8.1.
+7. After the store publishes 1.8.1: one Chrome that had the store's 1.8.0
+   updates and shows Quick note on Alt+N at `chrome://extensions/shortcuts`.
 
 1.8.1 package: `dist/tabvault-1.8.1.zip`, 781,886 bytes, 45 files, SHA-256
 `349277ff94bb0ea6f084c25fac8a33b7e94b611c06fdac69385038db941bec3e` (built twice from branch
