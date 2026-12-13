@@ -919,7 +919,8 @@
 
   // ---- help ---------------------------------------------------------------------------
   App.dialogs.help = (box) => {
-    const rows = TV.SHORTCUTS.map((s) => el("tr", {},
+    // Command rows show the key Chrome really gave (1.8.1), or that there is none and where to set it.
+    const rows = TV.liveShortcuts(App.getCommands()).map((s) => el("tr", s.command ? { dataset: { command: s.command } } : {},
       el("td", {}, ...s.display.map((k) => el("kbd", {}, k))),
       el("td", {}, s.label)));
     box.replaceChildren(

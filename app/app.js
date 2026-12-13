@@ -873,7 +873,7 @@
     { id: "import", label: "Import (file or pasted links)", run: () => openDialog("import") },
     { id: "settings", label: "Settings", run: () => openDialog("settings") },
     { id: "sidePanel", label: "Open side panel", run: () => openSidePanel(), when: () => canOpenPanel() },
-    { id: "focus", label: "Focus this window (veil the others) or lift the focus", keys: ["Alt+Shift+F"], run: () => focusThisWindow() },
+    { id: "focus", label: "Focus this window (veil the others) or lift the focus", command: "focus-window", run: () => focusThisWindow() },
     { id: "saveCloseAll", label: "Save and close all windows", run: () => confirmSaveClose(state.session.windows.map((w) => w.id)) },
     { id: "moveToShelf", label: "Move selected tabs to a shelf", run: () => (state.selected.size ? openDialog("moveToShelf", { tabIds: selection() }) : toast("Select the tabs to shelve first")) },
     { id: "bmSaveSelected", label: "Save selected tabs as a bookmark folder", when: () => state.bm.on, run: () => (state.selected.size ? askSaveBookmarks(`Selected tabs ${new Date().toLocaleDateString()}`, selectedTabs()) : toast("Select the tabs to bookmark first")) },
@@ -884,7 +884,7 @@
     { id: "snoozed", label: "Show snoozed tabs", run: () => window.TabVaultApp.showSnoozed() },
     { id: "tidy", label: "Tidy now (stale tabs, duplicates, lonely groups)", run: () => openDialog("tidy") },
     { id: "groupRules", label: "Group rules (put new tabs into groups by site)", run: () => openDialog("groupRules") },
-    { id: "newNote", label: "New note (for a site or for all sites)", keys: ["Alt+Shift+N"], run: () => openDialog("note", {}) },
+    { id: "newNote", label: "New note (for a site or for all sites)", command: "quick-note", run: () => openDialog("note", {}) },
     { id: "notes", label: "Show notes", run: () => window.TabVaultApp.showNotes() },
     { id: "shelves", label: "Show shelves", run: () => { state.shelvesOpen = true; renderShelves(); if (state.shelves.length) $("shelves").scrollIntoView({ block: "nearest" }); else toast("No shelves yet: add one with Move to shelf or an idle rule in Settings"); } },
   ];
@@ -947,7 +947,31 @@
   }
 
   function paletteCommands() {
-    return PALETTE_COMMANDS.filter((c) => !c.when || c.when());
+    return PALETTE_COMMANDS.filter((c) => !c.when || c.when()).map((c) => {
+      if (!c.command) return c;
+      const key = TV.commandKey(commandKeys, c.command);
+      return { ...c, keys: key ? [key] : [] };
+    });
+  }
+
+  // ---- browser-level command keys (1.8.1) ---------------------------------------------
+  // Chrome gives a manifest command its key only when the key is free (its own shortcuts and
+  // other extensions come first) and the user can change or remove it, so the page never prints
+  // a key from memory: it asks chrome.commands.getAll() at start and whenever the window gets
+  // the focus back (the user may have been at chrome://extensions/shortcuts). A <kbd
+  // data-command> shows the live key and is hidden when the command has none.
+  let commandKeys = [];
+  async function refreshCommandKeys() {
+    commandKeys = await chrome.commands.getAll().catch(() => []);
+    for (const k of document.querySelectorAll("kbd[data-command]")) {
+      const key = TV.commandKey(commandKeys, k.dataset.command);
+      k.textContent = key;
+      k.hidden = !key;
+    }
+    if (window.TabVaultApp.renderNotes) window.TabVaultApp.renderNotes();
+  }
+  function openShortcutsPage() {
+    chrome.tabs.create({ url: TV.SHORTCUTS_PAGE }).catch((e) => toast(`Could not open ${TV.SHORTCUTS_PAGE}: ${e.message || e}`));
   }
 
   // ---- saved search (1.3) -------------------------------------------------------------
@@ -1339,6 +1363,7 @@
     $("btn-focus").addEventListener("click", () => focusThisWindow());
     $("focus-lift").addEventListener("click", () => liftFocusFromPage());
     $("btn-more").addEventListener("click", (e) => { e.stopPropagation(); toggleMenu("more-menu"); });
+    window.addEventListener("focus", () => refreshCommandKeys().catch(console.error));
     $("more-menu").addEventListener("click", () => closeMenus());
     document.addEventListener("click", (e) => { if (!e.target.closest(".menu-wrap")) closeMenus(); });
     chrome.storage.onChanged.addListener((changes, area) => {
@@ -1378,6 +1403,8 @@
     bookmarksOn: () => state.bm.on, bookmarkApi, moveBookmarksToDeleted, updateBookmarksOn,
     // 1.8 (app/notes.js): the search text, the layout and the window this page is in.
     getQuery: () => state.query, getLayout: () => state.layout, getCurrentWindowId: () => state.currentWindowId,
+    // 1.8.1: the live keys of the browser-level commands (chrome.commands.getAll()).
+    getCommands: () => commandKeys, commandKey: (name) => TV.commandKey(commandKeys, name), refreshCommandKeys, openShortcutsPage,
   };
 
   // ?focus=<windowId>: the worker opened this page to ask for Focus mode's permission (first use
@@ -1388,5 +1415,5 @@
   }
 
   // ready: settled once the page has started (app/notes.js waits for it before it reads a request).
-  window.TabVaultApp.ready = loadSettings().then(refresh).then(wire).then(updateBookmarksOn).then(loadRecent).then(loadShelves).then(loadFocus).then(askFocusFromUrl).catch((e) => { console.error(e); $("grid").textContent = `TabVault could not start: ${e.message || e}`; });
+  window.TabVaultApp.ready = loadSettings().then(refresh).then(wire).then(updateBookmarksOn).then(loadRecent).then(loadShelves).then(loadFocus).then(refreshCommandKeys).then(askFocusFromUrl).catch((e) => { console.error(e); $("grid").textContent = `TabVault could not start: ${e.message || e}`; });
 })();

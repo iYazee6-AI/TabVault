@@ -83,6 +83,8 @@
     if (!open) { $("notes-list").replaceChildren(); return; }
     const now = Date.now();
     const nodes = [el("div", { class: "nchips", role: "group", "aria-label": "Which notes to show" }, chip("", "All"), chip("all", "All sites notes"), chip("site", "By site"))];
+    // One line when the Quick note command has no key (Chrome gives a key only when it is free).
+    if (!App.commandKey("quick-note")) nodes.push(el("p", { class: "nempty", id: "notes-key-hint" }, "The Quick note shortcut has no key. ", el("button", { type: "button", class: "small", id: "notes-key-set", title: TV.SHORTCUTS_PAGE, onclick: App.openShortcutsPage }, "Set one in Chrome's shortcuts page")));
     if (st.undo) nodes.push(el("div", { class: "nundo", role: "status" }, el("span", {}, `${plural(st.undo.notes.length, "note")} deleted.`), el("button", { type: "button", id: "notes-undo", class: "small", onclick: undoDelete }, "Undo")));
     if (!groups.length) nodes.push(el("p", { class: "nempty" }, q ? "No note matches the search." : "No notes here."));
     for (const g of groups) {
@@ -99,7 +101,7 @@
     st.open = true;
     renderNotes();
     if (st.notes.length) $("notes").scrollIntoView({ block: "nearest" });
-    else toast("No notes yet: press Alt+Shift+N on any page, or New note in the ⋯ menu");
+    else toast(TV.noNotesHint(App.commandKey("quick-note")));
   }
 
   // ---- the note box as a dialog ------------------------------------------------------------------
