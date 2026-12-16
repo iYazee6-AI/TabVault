@@ -658,7 +658,11 @@ async function main() {
       }, beforeIds);
       assert(newWindows.length === 1, `expected exactly 1 new window, got ${newWindows.length}: ${JSON.stringify(newWindows.map((w) => w.id))}`);
       const newWin = newWindows[0];
-      const tabs = newWin.tabs.slice().sort((a, b) => a.index - b.index);
+      // With lazy loading off nothing waits for the addresses: a tab made a moment ago may still
+      // report url "" with a pendingUrl on a busy machine (seen 2026-12-16). The URLs are compared
+      // once every tab has committed one (at most 10 s), and must then be exactly the expected ones.
+      await waitFor(async () => (await (await worker()).evaluate((id) => chrome.tabs.query({ windowId: id }), newWin.id)).every((t) => t.url && !t.pendingUrl), { timeout: 10000 }).catch(() => {});
+      const tabs = (await (await worker()).evaluate((id) => chrome.tabs.query({ windowId: id }), newWin.id)).sort((a, b) => a.index - b.index);
 
       const expectedTabs = exportedJson.windows[0].tabs;
       const actualUrls = tabs.map((t) => t.url);
@@ -706,7 +710,23 @@ async function main() {
 
       let crashed = false;
       let v = null;
+      // Evidence only: what the old read, in the instant after the click, would have seen.
+      const early = await (await worker()).evaluate(async (beforeIdsArg) => {
+        const beforeSet = new Set(beforeIdsArg);
+        const out = [];
+        for (const w of (await chrome.windows.getAll({ populate: true })).filter((x) => !beforeSet.has(x.id))) {
+          const tabs = w.tabs.slice().sort((a, b) => a.index - b.index);
+          for (let i = 1; i < tabs.length; i++) out.push({ index: i, discarded: tabs[i].discarded, url: tabs[i].url ? "set" : "none", pending: Boolean(tabs[i].pendingUrl) });
+        }
+        return out;
+      }, beforeIds).catch(() => "unreadable");
       try {
+        // The flags are read once the restore has finished (its result dialog), never in the
+        // instant after the click: since 1.8.0 a restored tab is unloaded only after Chrome reports
+        // its address (restoreSession waits up to 5 s a tab), so a read right after the click can
+        // come before the last discard on a busy machine (seen 2026-12-16: one tab
+        // discarded=false at the read). A crash while waiting is caught below as before.
+        await waitForTextContains(appPage, "#dialog h2", "complete", 30000);
         v = await (await worker()).evaluate(async (beforeIdsArg) => {
           const beforeSet = new Set(beforeIdsArg);
           const windows = await chrome.windows.getAll({ populate: true });
@@ -719,7 +739,7 @@ async function main() {
           return { newWindowCount: newWindows.length, discardFlags };
         }, beforeIds);
       } catch (e) {
-        if (looksLikeDisconnect(e)) crashed = true;
+        if (looksLikeDisconnect(e) || !(context.browser() && context.browser().isConnected())) crashed = true;
         else throw e;
       }
       if (!crashed && !(context.browser() && context.browser().isConnected())) crashed = true;
@@ -744,9 +764,9 @@ async function main() {
         assert(v.discardFlags.length > 0, "browser survived but there were no non-first tabs to check discard on");
         const allDiscarded = v.discardFlags.every((d) => d.discarded);
         if (allDiscarded) {
-          record("I-b", "PASS", `browser survived the real Restore click with lazy loading on; ${v.newWindowCount} new window(s), non-first tabs report discarded=true: ${JSON.stringify(v.discardFlags)}; 0 new console errors.`);
+          record("I-b", "PASS", `browser survived the real Restore click with lazy loading on; ${v.newWindowCount} new window(s), non-first tabs report discarded=true: ${JSON.stringify(v.discardFlags)} once the restore had finished (read in the instant after the click: ${JSON.stringify(early)}); 0 new console errors.`);
         } else {
-          record("I-b", "FAIL", `browser survived but not all non-first tabs were discarded: ${JSON.stringify(v.discardFlags)}`);
+          record("I-b", "FAIL", `browser survived but not all non-first tabs were discarded once the restore had finished: ${JSON.stringify(v.discardFlags)} (in the instant after the click: ${JSON.stringify(early)})`);
         }
       }
     } catch (e) {
