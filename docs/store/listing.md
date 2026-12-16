@@ -888,9 +888,15 @@ same list to tick):
 11. Right-click the icon: the four items in order; "Quick note for this
    site" opens the box; Settings, notes count off: the click is as before
    and the tooltip is "Open TabVault".
+12. Side panel setting, two windows, one on a site with notes and one
+   without: switch windows and click at once, several times. Known: a click
+   in the same instant may follow the window you came from (the panel instead
+   of the box, or rarely the full page instead of the panel); a second click
+   is right. In an incognito window, the menu's "Quick note for this site"
+   opens the TabVault page.
 
-1.8.1 package (with the toolbar click, 2026-12-16): `dist/tabvault-1.8.1.zip`, 794,740 bytes, 45 files, SHA-256
-`73af8989681e540e3ef5d0ae3bcbf70306c9e6ab7a2aff8834915b9d4946bed7` (built twice from branch
+1.8.1 package (with the toolbar click and the review fixes, 2026-12-16): `dist/tabvault-1.8.1.zip`, 801,044 bytes, 45 files, SHA-256
+`35c32474aa5a06908aa0cf0ae9b48b8181cced987ccf31e034d78e6d3d901545` (built twice from branch
 `fix/quick-note-shortcut` on a Windows checkout, the same hash both times;
 rebuild from the `v1.8.1` tag once it is reviewed and tagged, and check the
 hash again before the upload).

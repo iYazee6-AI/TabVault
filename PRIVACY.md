@@ -113,7 +113,9 @@ whatever the pages you have open happen to be.
   older Chrome it may be able to learn that much, and nothing more. The box
   sends TabVault only what you type into it, whether the note is for this
   site or all sites, your click on "Open all notes" or "Open TabVault", and
-  that it should close; TabVault takes the site's name and the tab's title from
+  that it should close; if the box never appears, the small script tells
+  TabVault so (with the same one-time code and nothing from the page), and
+  TabVault opens at that site's notes instead; TabVault takes the site's name and the tab's title from
   Chrome's tab list, as it does for every tab. To show how many notes a
   site has, TabVault looks only at the address of each tab, which it
   already sees. Where Chrome does not allow the box (its own pages, the Web

@@ -29,6 +29,16 @@ some.
   does.
 - **Turning off** "Show notes count on the icon" in Settings
   turns all of this off: the click is exactly what it was before.
+- **Never a click that does nothing.** If the box cannot appear on a page
+  (it has not drawn within 8 seconds), TabVault opens at that site's notes
+  instead; this also covers Alt+N. In a private (incognito) window, where
+  Quick note keeps nothing, the menu's "Quick note for this site" opens the
+  TabVault page.
+- **Good to know.** With "Toolbar button opens: Side panel" and two windows,
+  a click in the very instant you switch windows can still follow the tab
+  you came from: the side panel opens where the box was meant, or (rarely,
+  right after Chrome had TabVault asleep) the full page opens where the
+  panel was meant. A second click does the right thing.
 
 - **Quick note is now Alt+N** (N for note). 1.8.0 asked Chrome for
   Alt+Shift+N, but Chrome on Windows and Linux keeps that key for its own
