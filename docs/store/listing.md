@@ -40,9 +40,10 @@ once the repository is public.
       purposes; FAIL or NOT RUN is not).
 - [ ] The manual checks from `README.md` → "Manual checks before release",
       done in real Chrome with the extension loaded unpacked:
-      - `Alt+Shift+T` actually opens TabVault (it can collide with Chrome's
-        focus-the-toolbar shortcut on Windows; rebind at
-        `chrome://extensions/shortcuts` if it does).
+      - `Alt+Shift+T` (Open TabVault) is Chrome's own focus-the-toolbar
+        shortcut on Windows, Linux and ChromeOS, so Chrome gives the command
+        no key there (measured 2026-12-13); set one at
+        `chrome://extensions/shortcuts` and see it in the ? panel.
       - Export, then Import, a session containing a `file://` tab (needs
         "Allow access to file URLs").
       - Lazy restore: Settings → "Load restored tabs only when opened (lazy)"
@@ -173,7 +174,7 @@ WHAT YOU CAN DO
 • Snooze: close the tabs you picked, or a whole group, and have them open again later in 3 hours, tomorrow morning, next week or at a time you choose, in their window with their group and pin. A snooze survives a browser restart.
 • Group rules: "pages of this site go into this group". New tabs join their group by themselves; a pinned tab, a tab already in a group, or a tab you took out of a group is never moved. Preview, apply and undo on the tabs already open.
 • Weekly tidy: once a week a quiet bar (a notification only if you ask for one) offers tabs you have not visited for two weeks, duplicates, groups with one tab and snoozed tabs you have not looked at. Close them into the vault, snooze or keep them; one click restores what you closed.
-• Quick note: press Alt+Shift+N on any page and a small box opens at the top right. Type, press Enter, and the note is kept for that site (or, with the switch, for all sites). Come back to the site and the TabVault icon shows how many notes it has; press the shortcut again to read them and add another. All your notes are on the TabVault page, grouped by site, searchable, editable, and part of the JSON backup.
+• Quick note: press Alt+N on any page (Option+Shift+N on a Mac; see or change the key at chrome://extensions/shortcuts) and a small box opens at the top right. Type, press Enter, and the note is kept for that site (or, with the switch, for all sites). Come back to the site and the TabVault icon shows how many notes it has; click it (or press the shortcut) to read them and add another. All your notes are on the TabVault page, grouped by site, searchable, editable, and part of the JSON backup.
 • Open TabVault in Chrome's side panel for a one-column view beside the page you are reading; a setting makes the toolbar icon open it in one click.
 • Focus mode: press Alt+Shift+F (or right-click the toolbar icon and choose Focus this window) and every other window is veiled with a blur, so only the window you are working in stays sharp. The same keys, or the pill on any veiled page, lift it. It asks once for access to your pages to draw the veil; say no and it minimises your other windows instead.
 • The toolbar icon shows how many tabs you have open (or how many are unloaded, or nothing); on a site you wrote quick notes for, it shows that site's notes count instead, in its own colours (a setting turns that off).
@@ -189,7 +190,7 @@ SNAPSHOTS, EXPORT AND RESTORE
 • Import a file or paste a list of links and restore only the windows you pick. Links that are not web pages (javascript:, data:, chrome: and the like) are skipped and counted. Restored tabs open unloaded by default: the first tab of each window loads, the rest load the moment you click them.
 
 WHAT IT NEVER DOES
-• It never reads the content of a page: it sees a tab's title, address and favicon and nothing more. Two features put something of TabVault's on a page, and neither reads anything from it. Focus mode, only after you allow it, draws a blurred veil on top of the tabs in your other windows. Quick note, only when you press its shortcut and only on the tab you are on, shows a small box to type a note in; the box is a frame of TabVault's own, which the page's scripts cannot read; it keeps what you typed, the site's name, the tab's title at that moment and the dates, never the page's address or anything on the page.
+• It never reads the content of a page: it sees a tab's title, address and favicon and nothing more. Two features put something of TabVault's on a page, and neither reads anything from it. Focus mode, only after you allow it, draws a blurred veil on top of the tabs in your other windows. Quick note, only when you press its shortcut or click the TabVault icon on a site you wrote notes for, and only on the tab you are on, shows a small box to type a note in; the box is a frame of TabVault's own, which the page's scripts cannot read; it keeps what you typed, the site's name, the tab's title at that moment and the dates, never the page's address or anything on the page.
 • It sends nothing to any server of its own, contains no analytics or telemetry, and has no account. The only network activity is the browser fetching each tab's favicon from that tab's own site, which 1.0 did too. Everything it stores stays in your browser's local extension storage on your machine.
 • Export and import are manual file operations that you start.
 
@@ -270,10 +271,10 @@ that shows no warning and gives no standing access to any site)
 | `storage` | At install. | `chrome.storage.local` holds the user's settings (including the idle rules), the snapshot history, the shelves (the tabs the user or a rule saved there, kept until removed) and the recently closed list (at most 200 tabs, off switch in Settings); `chrome.storage.session` holds short-lived values: when the current burst of tab changes started (so a busy browser cannot postpone a snapshot forever), when the browser session started, and the idle-tab rule's last run. Since 1.7 `chrome.storage.local` also holds the snoozed tabs (title, address, group, window, wake time), the group rules inside the settings, and the weekly tidy's dates, kept pages and counts; `chrome.storage.session` holds the tabs the user took out of a group, so a rule leaves them alone. Since 1.8 `chrome.storage.local` also holds the user's quick notes (the text they typed into TabVault's note box, this site or all sites, the site's host name, the tab's title at writing time, the dates; at most 500), and `chrome.storage.session` a short-lived request telling TabVault's own page to open the note box. This is the only place any data is kept. | No snapshots, no settings, no recently closed list; the extension becomes a read-only viewer. |
 | `unlimitedStorage` | At install. | A snapshot stores a full session, and the history is many snapshots; a user with hundreds of tabs exceeds the default extension storage quota, and a quota failure would silently lose a snapshot. This permission lifts that cap. It grants no additional access to anything — only more room in the extension's own local storage. | Snapshots would start failing to save once the history grew past the default quota. |
 | `alarms` | At install. | Snapshots are debounced: after tabs stop changing for N seconds (30 by default) one is taken. A Manifest V3 service worker is torn down while idle and cannot hold a timer, so the delay is measured with a single re-armed `chrome.alarms` alarm. A second alarm fires every 5 minutes: it refreshes the tab count on the toolbar icon and runs your idle rules: only when the user has turned on Unload idle tabs or written a rule, it unloads tabs idle past the user's threshold, and a shelving rule the user wrote, dry-ran and switched on saves the idle tabs of its site to a local shelf and then closes them; at most 25 tabs a run. Since 1.7 a third alarm opens the user's snoozed tabs again at the time they picked (the 5-minute alarm also catches a wake missed while the browser was closed), and the 5-minute alarm marks the weekly tidy as ready a week after the last one. | Automatic snapshots, idle-tab unloading, the idle rules, snoozed tabs coming back and the weekly reminder would be impossible, and the icon count could go stale. |
-| `sidePanel` | At install. | Shows the same TabVault page (`app/index.html?panel=1`, a one-column layout) in Chrome's side panel when the user opens it from TabVault's menu, the command palette, the toolbar icon's right-click menu, a keyboard shortcut they assign, or (when the user picks it in Settings) a click on the toolbar icon. Since 1.8 the Quick note shortcut opens it, with the note box, when the page in front cannot take the box (a chrome:// page, the Chrome Web Store, a page still loading). It grants no access to any website. | TabVault could only be used as a full tab. |
-| `contextMenus` | At install. (No warning.) | Adds three items to the right-click menu of TabVault's own toolbar icon (`contexts: ["action"]`): "Open in side panel", "Open full page", and "Focus this window" ("Lift the focus" while it is on). It adds nothing to the menu of any web page. | Focus mode would start only from the keyboard shortcut or the TabVault page. |
-| `scripting` | At install. (No warning; it reaches no page without a host permission or `activeTab`.) | Two uses, each one packaged file. Focus mode calls `chrome.scripting.executeScript` with `app/focus-veil.js` on the tabs of the windows the user is not focused on, to draw a blurred overlay with a "Click to lift" pill, and once more to remove it when the focus is lifted; that script reads nothing from the page and sends nothing but the lift request to the extension. Quick note (1.8) calls it with `app/quick-note.js` on the top frame of the one tab the user pressed the shortcut on (under `activeTab`); that script reads nothing from the page and only places a frame whose content is the extension's own page `app/quick-note-frame.html`, where the note box is. | No veil (Focus mode could only minimise the other windows) and no note box on the page (notes could only be written on TabVault's own page). |
-| `activeTab` (1.8) | At install. (No warning. It grants nothing until the user invokes the extension on a tab.) | The Quick note keyboard shortcut (the `quick-note` command, Alt+Shift+N by default) is the only use. Pressing it grants access to the tab in front, and TabVault then injects one packaged file, `app/quick-note.js`, into that tab's top frame. The script reads nothing from the page (no text, forms, selection, cookies or address); it places a frame showing the extension's own page `app/quick-note-frame.html`, and the user types the note there, in the extension's frame, not in the page. The note is stored locally with the site's host name and the tab's title, both taken from `chrome.tabs`, not from the page. Nothing is injected at any other time or into any other tab, and `<all_urls>` is not used for this. | The note box could not be shown on the page the user is on; they would have to open TabVault's page to write a note. |
+| `sidePanel` | At install. | Shows the same TabVault page (`app/index.html?panel=1`, a one-column layout) in Chrome's side panel when the user opens it from TabVault's menu, the command palette, the toolbar icon's right-click menu, a keyboard shortcut they assign, or (when the user picks it in Settings) a click on the toolbar icon. Since 1.8 the Quick note shortcut opens it, with the note box, when the page in front cannot take the box (a chrome:// page, the Chrome Web Store, a page still loading); since 1.8.1, when the user chose the side panel for the toolbar icon, a click on the icon on a site with notes whose page cannot take the box opens it at that site's notes. It grants no access to any website. | TabVault could only be used as a full tab. |
+| `contextMenus` | At install. (No warning.) | Adds four items to the right-click menu of TabVault's own toolbar icon (`contexts: ["action"]`): "Open TabVault in a full page", "Open TabVault in the side panel", "Quick note for this site" (1.8.1) and "Focus this window" ("Lift the focus" while it is on). It adds nothing to the menu of any web page. | Focus mode would start only from the keyboard shortcut or the TabVault page. |
+| `scripting` | At install. (No warning; it reaches no page without a host permission or `activeTab`.) | Two uses, each one packaged file. Focus mode calls `chrome.scripting.executeScript` with `app/focus-veil.js` on the tabs of the windows the user is not focused on, to draw a blurred overlay with a "Click to lift" pill, and once more to remove it when the focus is lifted; that script reads nothing from the page and sends nothing but the lift request to the extension. Quick note (1.8) calls it with `app/quick-note.js` on the top frame of the one tab the user pressed the shortcut on, clicked the toolbar icon on (a site with notes, 1.8.1) or chose the icon menu's "Quick note for this site" on (under `activeTab`); that script reads nothing from the page and only places a frame whose content is the extension's own page `app/quick-note-frame.html`, where the note box is. | No veil (Focus mode could only minimise the other windows) and no note box on the page (notes could only be written on TabVault's own page). |
+| `activeTab` (1.8) | At install. (No warning. It grants nothing until the user invokes the extension on a tab.) | Quick note is the only use: its keyboard shortcut (the `quick-note` command, Alt+N by default, Alt+Shift+N on a Mac), and since 1.8.1 a click on the toolbar icon on a site the user wrote notes for (the icon shows their count) or the icon menu's "Quick note for this site". The key press or the click grants access to the tab in front, and TabVault then injects one packaged file, `app/quick-note.js`, into that tab's top frame. The script reads nothing from the page (no text, forms, selection, cookies or address); it places a frame showing the extension's own page `app/quick-note-frame.html`, and the user types the note there, in the extension's frame, not in the page. The note is stored locally with the site's host name and the tab's title, both taken from `chrome.tabs`, not from the page. Nothing is injected at any other time or into any other tab, and `<all_urls>` is not used for this. | The note box could not be shown on the page the user is on; they would have to open TabVault's page to write a note. |
 | `bookmarks` (optional permission, 1.6) | Never at install. Requested with `chrome.permissions.request` only when the user ticks Settings → Bookmarks, inside that click; unticking it calls `chrome.permissions.remove`. Chrome shows "Read and change your bookmarks" when it asks. | Reads the bookmark tree (`chrome.bookmarks.getTree`, `getSubTree`, `get`) to let the user search bookmarks in the command palette, open a bookmark folder as a window, list duplicate bookmarks and back the tree up (a JSON download plus the last 5 copies in local extension storage) or export the standard bookmarks HTML file; `create` makes a folder of the tabs the user chose to save (in Other bookmarks › TabVault); `move` puts a bookmark the user removes into a folder named "Deleted" in Other bookmarks. TabVault never calls `chrome.bookmarks.remove` or `removeTree`: nothing is ever deleted, and emptying "Deleted" is left to the user in Chrome's bookmark manager. Nothing is sent anywhere. | The Bookmarks features stay hidden; everything else works as before. |
 | `notifications` (optional permission, 1.7) | Never at install. Requested with `chrome.permissions.request` only when the user ticks "Also tell me with a notification" in TabVault's Tidy view, inside that click; unticking it calls `chrome.permissions.remove`. Chrome shows "Display notifications" when it asks. | Shows one notification when the weekly tidy becomes ready (at most once a week): the title "TabVault" and "Your weekly tidy is ready. Click to look at it." It names no tab, no title and no address; a click opens TabVault's Tidy view. Nothing is sent anywhere. | The tidy waits quietly as a bar on the TabVault page; everything else works as before. |
 | `<all_urls>` (optional host permission) | Never at install. Requested with `chrome.permissions.request` only when the user turns on Focus mode the first time, after TabVault's own page explains it ("Focus mode draws a veil over your other windows, which needs permission to touch those pages; TabVault still reads nothing from them"). The user can decline, or withdraw it later at chrome://extensions. | The veil must be drawn on whatever pages the user has open in the other windows, so the host cannot be narrowed to a list of sites. Used only to inject the veil and remove it; no page content is read, stored or sent. Incognito windows are never veiled, even when the extension is allowed in incognito. | Focus mode minimises the other windows instead of veiling them; everything else works as before. |
@@ -283,7 +284,7 @@ that shows no warning and gives no standing access to any site)
 | Field | Value |
 |---|---|
 | Are you using remote code? | `No, I am not using remote code` |
-| Justification (if asked) | `All JavaScript ships inside the package: background.js, app/ and lib/. Two scripts are ever injected into pages, both packaged files: Focus mode's veil, app/focus-veil.js, and Quick note's frame holder, app/quick-note.js (only on the tab where the user pressed its shortcut), which places a frame showing the packaged page app/quick-note-frame.html. There is no eval, no new Function, and no remotely hosted script or stylesheet. The extension sends nothing to any server of its own; the only network activity is the browser fetching each tab's favicon from that tab's own site.` |
+| Justification (if asked) | `All JavaScript ships inside the package: background.js, app/ and lib/. Two scripts are ever injected into pages, both packaged files: Focus mode's veil, app/focus-veil.js, and Quick note's frame holder, app/quick-note.js (only on the tab where the user pressed its shortcut or clicked the toolbar icon for it), which places a frame showing the packaged page app/quick-note-frame.html. There is no eval, no new Function, and no remotely hosted script or stylesheet. The extension sends nothing to any server of its own; the only network activity is the browser fetching each tab's favicon from that tab's own site.` |
 
 **Data usage** — "What user data do you plan to collect from users now or in
 the future?" Tick:
@@ -298,7 +299,7 @@ the future?" Tick:
 | Location | No | |
 | Web history | Yes | The addresses and titles of the tabs the user has open, of the tabs in each stored snapshot, of the tabs saved on shelves, and of the last 200 tabs the user closed (the recently closed list, which can be turned off and cleared); since 1.6, only when the user turns Bookmarks on, the titles and addresses of the user's bookmarks, in the backups the user takes (and the automatic one before a change to more than 10 bookmarks); since 1.7, the title and address of each tab the user snoozes (until it opens again) and of the pages the user keeps out of the weekly tidy; since 1.8, for each quick note the user writes for a site, that site's host name and the tab's title at that moment (never the page address). Written only to local extension storage; never transmitted. |
 | User activity | No | No clicks, keystrokes or analytics are recorded. |
-| Website content | No | The optional host permission (Focus mode) is used only to draw a veil on top of pages; the veil script reads nothing from the page and stores and sends nothing. `activeTab` (Quick note, 1.8) is used only to place a frame of the extension's own on the tab where the user pressed the shortcut; the script that places it reads nothing from the page either, and the note box is in that frame. The text of a quick note is what the user typed into TabVault's own box, stored locally and never transmitted. No content of any website is collected. |
+| Website content | No | The optional host permission (Focus mode) is used only to draw a veil on top of pages; the veil script reads nothing from the page and stores and sends nothing. `activeTab` (Quick note, 1.8) is used only to place a frame of the extension's own on the tab where the user pressed the shortcut or clicked the toolbar icon for it; the script that places it reads nothing from the page either, and the note box is in that frame. The text of a quick note is what the user typed into TabVault's own box, stored locally and never transmitted. No content of any website is collected. |
 
 Unload idle tabs (1.2) adds nothing to this table: each run reads the tab
 details the `tabs` permission already gives (last used time, active,
@@ -715,6 +716,12 @@ once it is reviewed and tagged, and check the hash again before the upload).
 
 ## 19. What's new in 1.8.0 "Quick note" (for the update)
 
+Superseded by 1.8.1 (section 20) on 2026-12-13: the 1.8.0 package suggests
+Alt+Shift+N, Chrome's own split-view key on Windows and Linux, so its
+shortcut has no key there. Upload 1.8.1, not this package. The two paste
+blocks below were corrected to name Alt+N; the checklist and the package
+lines are kept as they were written for 1.8.0.
+
 Built 2026-12-11, reviewed three times and tagged `v1.8.0` on 2026-12-12; not
 yet uploaded to the store. Upload only this package (it holds 1.5.0, 1.6.0 and
 1.7.0, none of which reached the store). Compared with 1.7.0 the manifest
@@ -732,7 +739,7 @@ block at the top of the description (it replaces any earlier NEW IN block):
 
 ```
 NEW IN 1.8
-• Quick note: press Alt+Shift+N on any page, type, press Enter. The note is kept for that site, or for all sites.
+• Quick note: press Alt+N on any page (Option+Shift+N on a Mac), type, press Enter. The note is kept for that site, or for all sites.
 • Back on the site, the TabVault icon shows how many notes it has; the shortcut lists them and takes another.
 • All your notes on the TabVault page, grouped by site, searchable, and part of the JSON backup.
 • The note box is TabVault's own frame: the page cannot read it, and nothing is read from the page. A note holds only what you typed, the site's name, the tab's title and the dates.
@@ -741,13 +748,13 @@ NEW IN 1.8
 **Justification for `activeTab`** (paste into its box on the Privacy tab):
 
 ```
-Used by one feature, Quick note, and only when the user presses its keyboard shortcut (the "quick-note" command, Alt+Shift+N by default). The key press grants access to the tab in front, and TabVault then injects one packaged script, app/quick-note.js, into that tab's top frame. That script reads nothing from the page (no text, forms, selection, cookies or address) and does one thing: it places a frame whose content is the extension's own packaged page, app/quick-note-frame.html. The user types the note in that frame, which belongs to the extension and not to the page. The note is stored in the extension's local storage with the site's host name and the tab's title, both taken from chrome.tabs, never from the page. Nothing is injected at any other time or into any other tab, and no host permission is used for this. Without activeTab the user would have to leave the page and open TabVault's own page to write a note.
+Used by one feature, Quick note, and only when the user presses its keyboard shortcut (the "quick-note" command, Alt+N by default, Alt+Shift+N on a Mac), clicks the toolbar icon on a site they wrote notes for (the icon shows their count), or chooses "Quick note for this site" in the icon's right-click menu. The key press or the click grants access to the tab in front, and TabVault then injects one packaged script, app/quick-note.js, into that tab's top frame. That script reads nothing from the page (no text, forms, selection, cookies or address) and does one thing: it places a frame whose content is the extension's own packaged page, app/quick-note-frame.html. The user types the note in that frame, which belongs to the extension and not to the page. The note is stored in the extension's local storage with the site's host name and the tab's title, both taken from chrome.tabs, never from the page. Nothing is injected at any other time or into any other tab, and no host permission is used for this. Without activeTab the user would have to leave the page and open TabVault's own page to write a note.
 ```
 
 **If the dashboard asks about `web_accessible_resources`** (paste):
 
 ```
-One packaged page, app/quick-note-frame.html, is web accessible (matches <all_urls>, use_dynamic_url true) so that it can be shown in a frame on the page where the user pressed the Quick note shortcut: a page of the extension inside a frame cannot be read by the web page around it, which is why the note box lives there. The page is inert by itself: it draws nothing and the extension answers it nothing unless the Quick note command opened it for that tab moments before (a one-time code checked together with the tab, the time and the document). A website that loads it on its own gets an empty frame. It exposes no data and no action that changes or deletes anything.
+One packaged page, app/quick-note-frame.html, is web accessible (matches <all_urls>, use_dynamic_url true) so that it can be shown in a frame on the page where the user pressed the Quick note shortcut or clicked the toolbar icon for it: a page of the extension inside a frame cannot be read by the web page around it, which is why the note box lives there. The page is inert by itself: it draws nothing and the extension answers it nothing unless the Quick note command opened it for that tab moments before (a one-time code checked together with the tab, the time and the document). A website that loads it on its own gets an empty frame. It exposes no data and no action that changes or deletes anything.
 ```
 
 The notes' text is content the user types into TabVault's own box; it is
@@ -765,7 +772,7 @@ same list to tick):
    the keys; bind it there).
 2. On a normal web page the shortcut opens the box with no permission prompt;
    Enter saves; the icon on that tab shows the count on a dark plate with
-   amber digits and the tooltip "<n> notes for <site>", readable on a light
+   amber digits and the tooltip "<n> notes for this site (<site>): click to open them" (1.8.1), readable on a light
    and on a dark toolbar; a tab on another site keeps the tab count.
 3. On `chrome://extensions` and on the Chrome Web Store the shortcut opens
    the side panel with the note box (All sites on the first, the store's
@@ -778,3 +785,118 @@ same list to tick):
 1.8.0 package: `dist/tabvault-1.8.0.zip`, 777,812 bytes, 45 files, SHA-256
 `10de145a86a819afaa75644994260037a6ef9a666ec46c4b335bfc72bf26a528` (built from the `v1.8.0` tag on 2026-12-12 on a Windows checkout; the same hash as
 the reviewed build).
+
+## 20. What's new in 1.8.1 (a fix: Quick note's key)
+
+Built 2026-12-13 on branch `fix/quick-note-shortcut`; not reviewed, not
+tagged, not uploaded. It replaces 1.8.0 as the package to upload (as a first
+upload of 1.8 if 1.8.0 never reached the store, as an update if it did). No
+permission changes and nothing new is asked: the manifest differs from 1.8.0
+only in the version and in the `quick-note` command's suggested key, now
+`Alt+N` (`Alt+Shift+N` on a Mac).
+
+Why: 1.8.0 suggested Alt+Shift+N on every platform. Chrome on Windows and
+Linux uses that key for split view and gives an extension no key that Chrome
+uses itself, so the command had no key there and the listing promised a
+shortcut that did nothing. Alt+N is not a Chrome shortcut on Windows, Linux
+or ChromeOS (Chrome's shortcut list and Chromium's accelerator table, both
+read 2026-12-13). A Mac keeps Option+Shift+N, which is free there and which
+1.8.0 already gave: Option+N is the Mac keyboard's key for ñ.
+
+What the update does for people who have 1.8.0 (Chromium's
+`command_service.cc`; measured in Chromium 158 with an unpacked copy): the
+new key is bound by itself when the command had no key or still had the old
+default (checked with a local copy; a store update is on the checklist,
+item 18 of `docs/store/upload-next.md`); a key the user chose is kept; when
+another extension holds Alt+N the command stays without a key. The sentence to use wherever the key is named:
+
+```
+Quick note's key is Alt+N (Option+Shift+N on a Mac). Chrome gives it only when nothing else uses it; see or change it at chrome://extensions/shortcuts. TabVault's shortcuts panel (?) shows the key you really have.
+```
+
+The description in section 4, the `activeTab` row in section 5 and the two
+paste blocks of section 19 now name Alt+N; paste them again if 1.8.0's texts
+are already in the dashboard. This block goes at the top of the description
+(it replaces the NEW IN 1.8 block's first bullet; keep the other three):
+
+```
+NEW IN 1.8.1
+• Quick note's key is now Alt+N (Option+Shift+N on a Mac). The first key, Alt+Shift+N, is Chrome's own split-view key on Windows and Linux, so it never opened the box there. The update sets the new key by itself unless you chose your own or another extension holds it; see or change it at chrome://extensions/shortcuts.
+• TabVault now shows the key each browser shortcut really has, and says where to set one when it has none.
+• On a site you wrote notes for, a click on the TabVault icon opens them in the Quick note box, with an Open TabVault button. Elsewhere the click does what it did. Right-click the icon for the full page, the side panel or Quick note.
+```
+
+The toolbar click (added 2026-12-16, same branch, still 1.8.1): when the tab
+shows the notes badge (setting `notesBadge`, on by default), a click on the
+icon opens the Quick note box there; where the page cannot take the box
+(still loading, the Web Store, a page that refuses the script) it opens the
+full page, or the side panel when the user chose that, with the Notes
+section showing only that site. Elsewhere, and with the notes badge off, the
+click is as before. The tooltip says what the click does. The right-click
+menu is "Open TabVault in a full page", "Open TabVault in the side panel",
+"Quick note for this site", "Focus this window" (4 of Chrome's 6). No new
+permission and nothing new stored: the click uses the same `activeTab` grant
+as the key, which is a new moment of injection, so the `activeTab`, `scripting`,
+`sidePanel` and `contextMenus` rows of section 5, the description, the
+remote-code and Website content answers, and section 19's `activeTab` and
+`web_accessible_resources` paste blocks were reworded: paste them again.
+
+About the block's sentence "The update sets the new key by itself": it is
+checked with a local copy only; a store update is on the checklist (item 18
+of `docs/store/upload-next.md`).
+
+Known and not changed in this package: Alt+Shift+T (Open TabVault) is
+Chrome's focus-the-toolbar key on Windows, Linux and ChromeOS, so that
+command has no key there until the user sets one. The description does not
+promise that key.
+
+Before the upload, the real-install checks no automation covers, in real
+Chrome with the package loaded unpacked (`docs/store/upload-next.md` has the
+same list to tick):
+
+1. `chrome://extensions/shortcuts` shows "Quick note for the site you are on"
+   bound to Alt+N (Chrome leaves it without a key if another extension holds
+   Alt+N; set one there, and the TabVault page's ? panel shows it).
+2. On a normal web page Alt+N opens the box with no permission prompt, and
+   split view does not open; Enter saves; the icon on that tab shows the
+   count.
+3. With the keyboard layout switched to Arabic, the same physical key (Alt
+   and the N key) still opens the box.
+4. On `chrome://extensions` and on the Chrome Web Store Alt+N opens the side
+   panel with the note box; on a PDF tab the TabVault page opens with the box.
+5. The update path, once: load the unpacked 1.8.0 folder, see Quick note with
+   no key at `chrome://extensions/shortcuts`, replace the folder's files with
+   1.8.1 and press Reload: Quick note now reads Alt+N.
+6. TabVault page: ?, the row "Quick note for the site you are on" shows
+   Alt+N; the row "Open TabVault" says it has no key and where to set one
+   (Windows, Linux); ⋯, About shows 1.8.1.
+7. After the store publishes 1.8.1: one Chrome that had the store's 1.8.0
+   updates and shows Quick note on Alt+N at `chrome://extensions/shortcuts`.
+8. The click (no automation can click the toolbar icon): on a site with a
+   note (the dark count), one click opens the box there with no permission
+   prompt; its Open TabVault button brings the TabVault page; the tooltip
+   reads "1 note for this site (<site>): click to open it". On a site with
+   no notes the click opens the full page.
+9. Settings, Toolbar button opens, Side panel: on a site with notes the
+   click opens the box; on a site without notes it opens the side panel,
+   also on the first click after a minute of not touching Chrome (the worker
+   asleep), and in a second window.
+10. On the Web Store with a note written for it: the click opens the side
+   panel (or, with Full page, the TabVault page) with the Notes section
+   showing only that site; on a PDF tab whose site has a note: the TabVault
+   page at that site's notes.
+11. Right-click the icon: the four items in order; "Quick note for this
+   site" opens the box; Settings, notes count off: the click is as before
+   and the tooltip is "Open TabVault".
+12. Side panel setting, two windows, one on a site with notes and one
+   without: switch windows and click at once, several times. Known: a click
+   in the same instant may follow the window you came from (the panel instead
+   of the box, or rarely the full page instead of the panel); a second click
+   is right. In an incognito window, the menu's "Quick note for this site"
+   opens the TabVault page.
+
+1.8.1 package (with the toolbar click and the review fixes, 2026-12-16): `dist/tabvault-1.8.1.zip`, 801,044 bytes, 45 files, SHA-256
+`35c32474aa5a06908aa0cf0ae9b48b8181cced987ccf31e034d78e6d3d901545` (built twice from branch
+`fix/quick-note-shortcut` on a Windows checkout, the same hash both times;
+rebuild from the `v1.8.1` tag once it is reviewed and tagged, and check the
+hash again before the upload).

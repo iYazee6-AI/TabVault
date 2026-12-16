@@ -47,21 +47,113 @@ function openPanelIn(windowId) {
 // "panel", setPanelBehavior lets Chrome open the side panel itself inside the click's gesture, and
 // Chrome then sends no action.onClicked; with "page" the behaviour is off and onClicked opens the
 // page. Applied at every worker start (which covers install, update and browser startup), at
-// onInstalled and onStartup, and whenever the stored setting changes. actionMode keeps the last
-// applied setting so onClicked, should Chrome still send it, opens the panel without an await.
-let actionMode = "page";
-async function applyActionBehavior() {
-  const b = TV.actionBehavior(await getSettings());
-  actionMode = b.openPanelOnActionClick ? "panel" : "page";
-  if (chrome.sidePanel) await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: b.openPanelOnActionClick });
-  await chrome.action.setTitle({ title: b.title });
-  return b;
+// onInstalled and onStartup, and whenever the stored setting changes.
+//
+// The click and the notes (1.8.1): on a tab that shows the notes badge the click opens the Quick
+// note box there (lib/notes.js actionClickPlan). Chrome's open-on-click would never tell the
+// worker about the click, so in panel mode it is on only while the tab in front of the focused
+// window has no notes badge (actionBehavior's frontNoted): there Chrome opens the panel itself,
+// which needs no worker at all, so a click that finds the worker asleep still opens the panel. On
+// a tab with the badge it is off, the click reaches onClicked, and the worker opens the box (an
+// injection needs no gesture: the click's activeTab grant lasts until the tab navigates). The
+// setting is one for the whole browser, so it follows the tab in front: on activation, focus,
+// navigation, and every change of notes, settings or focus. applyActionBehavior runs one pass at a
+// time; a request during a pass makes one more pass, which reads everything again.
+let actionRunning = null;
+let actionWanted = false;
+function applyActionBehavior() {
+  if (actionRunning) { actionWanted = true; return actionRunning; }
+  actionRunning = (async () => {
+    let b;
+    do {
+      actionWanted = false;
+      const ctx = await loadClickCtx();
+      const [front] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+      const frontNoted = Boolean(TV.noteBadge({ tab: front, notes: ctx.notes, show: ctx.settings.notesBadge, focusOn: ctx.focusOn }));
+      b = TV.actionBehavior(ctx.settings, frontNoted);
+      if (chrome.sidePanel) await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: b.openPanelOnActionClick });
+      lastPanelOnClick = b.openPanelOnActionClick;
+      await chrome.action.setTitle({ title: b.title });
+    } while (actionWanted);
+    return b;
+  })().finally(() => { actionRunning = null; });
+  return actionRunning;
 }
 self.applyActionBehavior = applyActionBehavior;
 const applyAction = () => { applyActionBehavior().catch((e) => console.warn("TabVault toolbar setting failed", e)); };
+
+// What a click needs to know at once, kept in memory: the settings, the notes and whether the
+// focus is on. null after the worker starts until the first read ends: a click that wakes the
+// worker finds it cold (MV3 stops an idle worker after about 30 seconds). Every change is copied in
+// as it is reported and read again in full; the newest read wins.
+let clickCtx = null;
+let clickCtxGen = 0;
+function loadClickCtx() {
+  const gen = ++clickCtxGen;
+  return Promise.all([getSettings(), TV.readNotes(chrome.storage.local).catch(() => []), getFocus()]).then(([settings, notes, focus]) => {
+    const ctx = { settings, notes, focusOn: Boolean(focus && focus.on) };
+    if (gen === clickCtxGen) clickCtx = ctx;
+    return ctx;
+  });
+}
+function patchClickCtx(changes, area) {
+  if (!clickCtx) return false;
+  let touched = false;
+  if (area === "local" && changes.settings) { clickCtx = { ...clickCtx, settings: TV.withDefaults(changes.settings.newValue) }; touched = true; }
+  if (area === "local" && changes[TV.NOTES_KEY]) { clickCtx = { ...clickCtx, notes: TV.cleanNotes(changes[TV.NOTES_KEY].newValue) }; touched = true; }
+  if (area === "session" && changes[TV.FOCUS_KEY]) { clickCtx = { ...clickCtx, focusOn: Boolean(changes[TV.FOCUS_KEY].newValue && changes[TV.FOCUS_KEY].newValue.on) }; touched = true; }
+  return touched;
+}
+self.loadClickCtx = loadClickCtx;
+self.coldClickCtx = () => { clickCtx = null; clickCtxGen++; }; // the e2e harness plays a worker the click has just woken
+
+// The click. Decided from the tab Chrome hands over and the memory above, with nothing awaited, so
+// the side panel can still be opened inside the click's gesture. A cold worker reads first and
+// decides then; by that time the gesture is spent, so a panel it wants is tried once and, refused,
+// the full page opens instead. The click never does nothing. The reply names what was done (the
+// e2e harness calls it as self.onActionClick; Playwright cannot click the toolbar button).
+function onActionClick(tab) {
+  const plan = TV.actionClickPlan({ tab, ctx: clickCtx, ownPrefix: OWN_PREFIX });
+  if (plan.do !== "wait") return runClickPlan(plan, tab, true);
+  return loadClickCtx().then(
+    (ctx) => runClickPlan(TV.actionClickPlan({ tab, ctx, ownPrefix: OWN_PREFIX }), tab, false),
+    (e) => openPage().then(() => ({ ok: true, did: "page", late: true, why: "the notes could not be read: " + String((e && e.message) || e) })));
+}
+self.onActionClick = onActionClick;
+// inGesture: still synchronous inside the click (sidePanel.open is allowed). A panel asked for
+// after the gesture is tried anyway and falls back to the full page when Chrome refuses it.
+function clickPanel(windowId, inGesture, fallback) {
+  if (!chrome.sidePanel || !chrome.sidePanel.open || typeof windowId !== "number") return fallback("no window to open the side panel in");
+  return chrome.sidePanel.open({ windowId }).then(
+    () => ({ ok: true, did: "panel", late: !inGesture }),
+    (e) => fallback("the side panel did not open: " + String((e && e.message) || e)));
+}
+function runClickPlan(plan, tab, inGesture) {
+  const windowId = tab && typeof tab.windowId === "number" ? tab.windowId : undefined;
+  const late = !inGesture;
+  const page = (why) => openPage().then(() => ({ ok: true, did: "page", late, why: why || "" }));
+  const notesPage = (why) => showNotes({ host: plan.host, target: "page" }).then(() => ({ ok: true, did: "notes-page", host: plan.host, late, why: why || "" }));
+  if (plan.do === "open") {
+    if (plan.where === "panel") return clickPanel(windowId, inGesture, page);
+    return page();
+  }
+  if (plan.do === "notes") {
+    if (plan.where === "panel") {
+      notesShowRequest({ host: plan.host, target: "panel", windowId });
+      return clickPanel(windowId, inGesture, notesPage).then((r) => (r.did === "panel" ? { ...r, did: "notes-panel", host: plan.host } : r));
+    }
+    return notesPage();
+  }
+  // The box. The tab may have moved on during the awaits (injectNoteBox checks again): on a page
+  // that can take the box it opens there; anywhere else the click opens the full page. A page that
+  // refuses the script (a PDF viewer, an error page) gets the Notes section for its site.
+  const t = TV.quickNoteTarget(tab, OWN_PREFIX);
+  return injectNoteBox(tab, t).then(
+    (r) => (r.mode === "inject" ? { ok: true, did: "box", host: r.host, late } : page("the tab moved on")),
+    (e) => notesPage("the page refused the box: " + String((e && e.message) || e)));
+}
 chrome.action.onClicked.addListener((tab) => {
-  if (actionMode === "panel" && openPanelIn(tab && tab.windowId)) return;
-  openPage().catch((e) => console.warn("TabVault open failed", e));
+  onActionClick(tab).catch((e) => { console.warn("TabVault toolbar click failed", e); openPage().catch(() => {}); });
 });
 // The side panel (the same page with ?panel=1) also opens from the page's menu, the palette, the
 // toolbar button's right-click menu, or this command (bind it at chrome://extensions/shortcuts).
@@ -79,9 +171,50 @@ applyAction();
 chrome.runtime.onInstalled.addListener(applyAction);
 chrome.runtime.onStartup.addListener(applyAction);
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local" || !changes.settings) return;
-  const was = TV.withDefaults(changes.settings.oldValue).actionOpens;
-  if (TV.withDefaults(changes.settings.newValue).actionOpens !== was) applyAction();
+  // The click's memory first, so a click right after a change already sees it.
+  patchClickCtx(changes, area);
+  if (area === "local" && changes.settings) {
+    const was = TV.withDefaults(changes.settings.oldValue);
+    const now = TV.withDefaults(changes.settings.newValue);
+    if (now.actionOpens !== was.actionOpens || now.notesBadge !== was.notesBadge) applyAction();
+    else loadClickCtx().catch(() => {});
+    return;
+  }
+  if ((area === "local" && changes[TV.NOTES_KEY]) || (area === "session" && changes[TV.FOCUS_KEY])) applyAction();
+});
+// The tab in front changed: another tab, another window, or the tab itself went elsewhere.
+// First the quick flip: when the worker is awake it already knows the settings, the notes, each
+// window's active tab and each tab's address, so Chrome's open-on-click is set at once, with no
+// storage read before it (a click that comes right after the switch is less likely to find the
+// old setting). The full pass then reads everything again and settles it.
+const activeByWindow = new Map();
+let lastPanelOnClick = null;
+function quickFrontBehavior(tabId, url) {
+  if (!clickCtx || !chrome.sidePanel || typeof tabId !== "number") return;
+  const c = url === undefined ? tabCache.get(tabId) : { url };
+  if (!c) return;
+  const noted = Boolean(TV.noteBadge({ tab: { url: c.url }, notes: clickCtx.notes, show: clickCtx.settings.notesBadge, focusOn: clickCtx.focusOn }));
+  const want = TV.actionBehavior(clickCtx.settings, noted).openPanelOnActionClick;
+  if (want === lastPanelOnClick) return;
+  lastPanelOnClick = want;
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: want }).catch(() => {});
+}
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  activeByWindow.set(windowId, tabId);
+  quickFrontBehavior(tabId);
+  applyAction();
+});
+if (chrome.windows && chrome.windows.onFocusChanged) chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  quickFrontBehavior(activeByWindow.get(windowId));
+  applyAction();
+});
+chrome.windows.onRemoved.addListener((windowId) => { activeByWindow.delete(windowId); });
+chrome.tabs.query({ active: true }).then((tabs) => { for (const t of tabs) if (!activeByWindow.has(t.windowId)) activeByWindow.set(t.windowId, t.id); }).catch(() => {});
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (!((info.url || info.status) && tab && tab.active)) return;
+  if (activeByWindow.get(tab.windowId) === tabId) quickFrontBehavior(tabId, tab.url || tab.pendingUrl || "");
+  applyAction();
 });
 
 // ---- snapshots ------------------------------------------------------------
@@ -689,19 +822,21 @@ chrome.permissions.onRemoved.addListener(() => {
   }).catch(() => {});
 });
 
-// The toolbar button's right-click menu (1.5): open the side panel, open the full page, whatever
-// the toolbar setting says; then Focus mode's item (1.4).
+// The toolbar button's right-click menu (1.5; 1.8.1 order and words, lib/settings.js ACTION_MENU):
+// the full page and the side panel, whatever the toolbar setting and the click do; Quick note for
+// the site in front (the same as the shortcut; a menu click grants activeTab as the key does);
+// then Focus mode's item (1.4). Every place the click can lead stays one right-click away.
 const MENU_PANEL = "tabvault-open-panel";
 const MENU_PAGE = "tabvault-open-page";
+const MENU_NOTE = "tabvault-quick-note";
 function createActionMenu() {
   chrome.contextMenus.removeAll(() => {
-    const quiet = () => { void chrome.runtime.lastError; }; // a second create during a quick reload: the item is there already
-    chrome.contextMenus.create({ id: MENU_PANEL, title: "Open in side panel", contexts: ["action"] }, quiet);
-    chrome.contextMenus.create({ id: MENU_PAGE, title: "Open full page", contexts: ["action"] }, quiet);
-    chrome.contextMenus.create({ id: FOCUS_MENU, title: "Focus this window", contexts: ["action"] }, () => {
-      void chrome.runtime.lastError; // a second create during a quick reload: the item is there already
-      getFocus().then((s) => { if (s.on) chrome.contextMenus.update(FOCUS_MENU, { title: "Lift the focus" }).catch(() => {}); }, () => {});
-    });
+    for (const item of TV.ACTION_MENU.slice(0, TV.ACTION_MENU_LIMIT)) {
+      chrome.contextMenus.create({ id: item.id, title: item.title, contexts: ["action"] }, () => {
+        void chrome.runtime.lastError; // a second create during a quick reload: the item is there already
+        if (item.id === FOCUS_MENU) getFocus().then((s) => { if (s.on) chrome.contextMenus.update(FOCUS_MENU, { title: "Lift the focus" }).catch(() => {}); }, () => {});
+      });
+    }
   });
 }
 // An update or a reload while the focus is on drops the worker's state but not the veils already
@@ -734,6 +869,16 @@ function onActionMenu(info, tab) {
   if (info.menuItemId === MENU_PAGE) {
     openPage().catch((e) => console.warn("TabVault open failed", e));
     return "page";
+  }
+  if (info.menuItemId === MENU_NOTE) {
+    // An incognito tab: Quick note shows nothing there, so the item opens the TabVault page.
+    if (TV.menuNoteAction(tab, OWN_PREFIX) === "page") {
+      openPage().catch((e) => console.warn("TabVault open failed", e));
+      return "page";
+    }
+    // runQuickNote decides before it awaits anything (the panel fallback needs this gesture).
+    runQuickNote(tab).catch((e) => console.warn("TabVault quick note failed", e));
+    return "note";
   }
   if (info.menuItemId === FOCUS_MENU) {
     runFocusCommand(windowId).catch((e) => console.warn("TabVault focus failed", e));
@@ -1302,13 +1447,48 @@ function runQuickNote(tab) {
 }
 self.runQuickNote = runQuickNote;
 
-async function showNotes() {
-  await chrome.storage.session.set({ [NOTE_REQUEST_KEY]: { at: Date.now(), kind: "show" } }).catch(() => {});
+// The Notes section, opened by the box's "Open all notes" (every note) or by the toolbar click on
+// a site whose page cannot take the box (1.8.1: host, that site's notes only). target "page": the
+// full page acts (it is brought to the front or opened); "panel": the side panel of windowId,
+// which the caller opens inside the click's gesture right after this synchronous call.
+function notesShowRequest({ host = "", target = "page", windowId = null } = {}) {
+  const req = { at: Date.now(), kind: "show", target, host: TV.cleanHost(host), windowId: typeof windowId === "number" ? windowId : null };
+  return { req, stored: chrome.storage.session.set({ [NOTE_REQUEST_KEY]: req }).catch(() => {}) };
+}
+// The holder says its box never drew (1.8.1; app/quick-note.js, after 8 s): the key press, the
+// click or the menu item would otherwise end in nothing. Taken only from this extension's content
+// script in frame 0 of a normal tab (isNoteHolderSender) with the word of that tab's young grant
+// (noteHolderAllows), which is then dropped (once only). The site comes from chrome.tabs, never
+// from the message. TabVault opens per the toolbar setting at that site's notes: the side panel is
+// tried (no gesture is left by now, so Chrome may refuse it), else the full page.
+async function noteHolderFailed(msg, sender) {
+  const tabId = sender.tab.id;
+  const ok = await grantWrite(async () => {
+    const grants = await readNoteGrants();
+    if (!TV.noteHolderAllows(grants[tabId], { nonce: msg.nonce, now: Date.now() })) return false;
+    delete grants[tabId];
+    await chrome.storage.session.set({ [NOTE_GRANTS_KEY]: grants });
+    return true;
+  });
+  if (!ok) return { ok: false };
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || tab.incognito) return { ok: false };
+  const host = TV.noteHost(tab.url);
+  const settings = await getSettings();
+  const page = () => showNotes({ host }).then(() => ({ ok: true, did: "notes-page", host }));
+  if (settings.actionOpens === "panel" && chrome.sidePanel && chrome.sidePanel.open) {
+    notesShowRequest({ host, target: "panel", windowId: tab.windowId });
+    return chrome.sidePanel.open({ windowId: tab.windowId }).then(() => ({ ok: true, did: "notes-panel", host }), page);
+  }
+  return page();
+}
+async function showNotes(opts = {}) {
+  await notesShowRequest({ ...opts, target: "page" }).stored;
   await openPage();
   return { ok: true };
 }
-// The box (the frame) may ask four things: what to show, save this text (for this site or for all
-// sites), open the dashboard's Notes, and close me; and it says when it has drawn, which the
+// The box (the frame) may ask five things: what to show, save this text (for this site or for all
+// sites), open the dashboard's Notes, open the TabVault page (1.8.1), and close me; and it says when it has drawn, which the
 // worker passes on to the holder in the page's top frame (until then the holder shows nothing and
 // lets clicks through). Each is answered only while the frame holds
 // its tab's grant; anything else gets { ok: false } and no word of why. The site and the title
@@ -1329,6 +1509,8 @@ async function noteFrameMessage(msg, sender) {
     return told && told.ok === true ? { ok: true } : REFUSED; // no holder to show: the frame leaves
   }
   if (msg.type === "noteOpenAll") return showNotes();
+  // 1.8.1: the box's "Open TabVault": the full page, as a click on the button did before.
+  if (msg.type === "noteOpenTabVault") { await openPage(); return { ok: true }; }
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || tab.incognito) return REFUSED;
   const host = TV.noteHost(tab.url);
@@ -1478,11 +1660,16 @@ function safeRespond(sendResponse, payload) { try { sendResponse(payload); } cat
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg.type !== "string") return;
   // The quick-note box: the extension's frame page inside a web page (lib/notes.js
-  // isNoteFrameSender). It may send its four messages and nothing else, and each is checked
+  // isNoteFrameSender). It may send its messages (lib/notes.js NOTE_FRAME_TYPES) and nothing else, and each is checked
   // against the grant the command issued for that tab (noteFrameMessage).
   if (TV.isNoteFrameSender(sender, OWN_PREFIX, chrome.runtime.id)) {
     if (!TV.NOTE_FRAME_TYPES.includes(msg.type)) return;
     noteFrameMessage(msg, sender).then((r) => safeRespond(sendResponse, r), () => safeRespond(sendResponse, { ok: false }));
+    return true;
+  }
+  // The quick-note holder in a page's top frame (1.8.1): one message, its box never drew.
+  if (msg.type === "noteBoxNotDrawn" && TV.isNoteHolderSender(sender, OWN_PREFIX, chrome.runtime.id)) {
+    noteHolderFailed(msg, sender).then((r) => safeRespond(sendResponse, r), () => safeRespond(sendResponse, { ok: false }));
     return true;
   }
   // The veil's pill (app/focus-veil.js, injected by this worker) asks for one thing only: lift.

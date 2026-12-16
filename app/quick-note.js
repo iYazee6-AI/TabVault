@@ -17,7 +17,8 @@
 // to the page and shows nothing; it removes itself when the worker says close, when its frame
 // loads a second time (the frame leaves for a blank page when it is refused or closed, and a
 // reloaded frame is refused), when the box has not drawn within DRAW_MS, and when the extension
-// behind it is gone (updated or reloaded). The file's value is true only when the frame was
+// behind it is gone (updated or reloaded); when the box has not drawn in time it also tells the
+// worker (noteBoxNotDrawn, 1.8.1), which opens TabVault at the site's notes. The file's value is true only when the frame was
 // placed: the worker opens its own page with the box otherwise.
 (() => {
   const DRAW_MS = 8000;
@@ -85,7 +86,15 @@
     if (loads > 1) close();
     else frame.focus(); // the keyboard goes into the frame as soon as it is there
   });
-  drawTimer = setTimeout(() => { if (!shown) close(); }, DRAW_MS);
+  // No box within the time: the holder goes, and tells the worker (with the one-time word, which
+  // the worker checks against the tab's grant) so that the key press or the click still ends
+  // somewhere: TabVault opens at this site's notes. Nothing of the page is sent.
+  const word = init.nonce;
+  drawTimer = setTimeout(() => {
+    if (shown || closed) return;
+    close();
+    try { chrome.runtime.sendMessage({ type: "noteBoxNotDrawn", nonce: word }).catch(() => {}); } catch { /* the extension went away */ }
+  }, DRAW_MS);
   aliveTimer = setInterval(() => {
     let alive;
     try { alive = Boolean(chrome.runtime && chrome.runtime.id); } catch { alive = false; }

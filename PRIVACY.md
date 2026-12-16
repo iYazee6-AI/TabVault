@@ -85,11 +85,13 @@ whatever the pages you have open happen to be.
   Quick note's frame, described next. Each is put there by one small script
   from inside the extension, and neither script reads anything from the
   page. Nothing else in TabVault touches a page.
-- **Quick note** (1.8, only when you press its shortcut, Alt+Shift+N by
-  default) shows a small box at the top right of the page you are on, so
-  you can type a note. Pressing the shortcut is what lets TabVault do that,
-  on that one tab, through Chrome's `activeTab` permission; it happens at no
-  other time and on no other tab. What is put on the page is a small script
+- **Quick note** (1.8, only when you press its shortcut, Alt+N by
+  default; since 1.8.1 also when you click the TabVault toolbar button on a
+  site you wrote notes for, or choose "Quick note for this site" in the
+  button's right-click menu) shows a small box at the top right of the page
+  you are on, so you can type a note. Your key press or click is what lets
+  TabVault do that, on that one tab, through Chrome's `activeTab`
+  permission; it happens at no other time and on no other tab. What is put on the page is a small script
   from inside the extension that does one thing: it places a frame. It reads
   nothing from the page: not its text, its forms, what you selected, its
   cookies or its address. The box itself is a page of TabVault shown inside
@@ -102,16 +104,18 @@ whatever the pages you have open happen to be.
   something was added to it and how large it is, and cover, move, hide or
   remove it, as a page can do with anything shown on top of it. It cannot
   make the box save, change or delete anything: the box can only save what
-  you type, and TabVault answers a box only when your key press opened it on
-  that tab a moment before, so a copy of the frame that a page loads by
+  you type, and TabVault answers a box only when your key press or click
+  opened it on that tab a moment before, so a copy of the frame that a page loads by
   itself stays empty and is told nothing. While a box is open TabVault keeps
   a one-time code for that tab in `chrome.storage.session`. In the Chrome
   version we tested, a page could not load the frame by its fixed address,
   so it could not use it to find out whether TabVault is installed; in an
   older Chrome it may be able to learn that much, and nothing more. The box
   sends TabVault only what you type into it, whether the note is for this
-  site or all sites, your click on "Open all notes", and that it should
-  close; TabVault takes the site's name and the tab's title from
+  site or all sites, your click on "Open all notes" or "Open TabVault", and
+  that it should close; if the box never appears, the small script tells
+  TabVault so (with the same one-time code and nothing from the page), and
+  TabVault opens at that site's notes instead; TabVault takes the site's name and the tab's title from
   Chrome's tab list, as it does for every tab. To show how many notes a
   site has, TabVault looks only at the address of each tab, which it
   already sees. Where Chrome does not allow the box (its own pages, the Web
@@ -231,15 +235,17 @@ pages are skipped.
 - **sidePanel**: to show the same TabVault page in Chrome's side panel when
   you open it there. It grants no access to any website.
 - **activeTab** (1.8): lets TabVault place the quick-note frame on the one
-  tab you are on, at the moment you press the Quick note shortcut, and at no
-  other time. It shows no warning at install and gives no standing access to
+  tab you are on, at the moment you press the Quick note shortcut, click the
+  toolbar button on a site with notes, or choose "Quick note for this site"
+  in its right-click menu (1.8.1), and at no other time. It shows no warning at install and gives no standing access to
   any website; the access ends when that tab goes to another site or closes.
 - **scripting**: the means by which the two packaged scripts above are put
-  on a page: the one that places Quick note's frame, on the shortcut (under
-  `activeTab`), and Focus mode's veil (only after you grant Focus mode's
+  on a page: the one that places Quick note's frame, on the shortcut, the
+  toolbar click on a site with notes or the menu item (under `activeTab`), and Focus mode's veil (only after you grant Focus mode's
   optional permission). It reaches no page by itself.
-- **contextMenus**: three items in the right-click menu of TabVault's own
-  toolbar icon (open the side panel, open the full page, Focus mode). It
+- **contextMenus**: four items in the right-click menu of TabVault's own
+  toolbar icon (open the full page, open the side panel, Quick note for this
+  site, Focus mode). It
   adds nothing to any web page's menu.
 - **bookmarks** (optional, 1.6): asked for only when you turn **Bookmarks** on
   in Settings, and given back when you turn it off. With it TabVault reads
@@ -251,7 +257,8 @@ pages are skipped.
 
 TabVault requests no access to websites at install (no required host
 permissions). `activeTab` is not such an access: it works only on the tab
-you are on, only when you press the Quick note shortcut. Its optional
+you are on, only when you press the Quick note shortcut, click the toolbar
+button on a site with notes, or choose the menu's Quick note item. Its optional
 permissions, access to your pages for Focus mode, `bookmarks` and
 `notifications`, are asked for only when you turn on the feature that needs
 them, and can be withdrawn at `chrome://extensions`.

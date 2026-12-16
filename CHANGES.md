@@ -3,11 +3,75 @@
 TabVault's releases, newest first, written for the person who uses it. The
 decision log with the details is `docs/HISTORY.md`.
 
+## 1.8.1 — 2026-12-16 "Quick note's key, and the click"
+
+A fix: the Quick note shortcut now has a key that works, and it is shorter.
+And a click on the TabVault button now opens your notes on a site that has
+some.
+
+- **Click the TabVault button on a site with notes and the notes open.**
+  When the button shows the dark notes count for the tab you are on, one
+  click opens the Quick note box on that page, the same box as Alt+N: your
+  notes for the site are listed and you can type the next one straight
+  away. The box now has an **Open TabVault** button, so the TabVault page is
+  one click further. On a site without notes the click does what it always
+  did (the full page, or the side panel if you chose that in Settings).
+- **Where the page cannot take the box** (a page still loading, the Chrome
+  Web Store), the click opens TabVault (the full page, or the side panel if
+  you chose it) with the Notes section open and showing only that site's
+  notes. A chip "Only <site>" shows every note again.
+- **Point at the button** to see what the click does: "2 notes for this site
+  (github.com): click to open them" on a site with notes, "Open TabVault"
+  (or "Open TabVault side panel") elsewhere.
+- **The button's right-click menu**, in this order: Open TabVault in a full
+  page, Open TabVault in the side panel, Quick note for this site, Focus
+  this window. So every place stays one right-click away, whatever the click
+  does.
+- **Turning off** "Show notes count on the icon" in Settings
+  turns all of this off: the click is exactly what it was before.
+- **Never a click that does nothing.** If the box cannot appear on a page
+  (it has not drawn within 8 seconds), TabVault opens at that site's notes
+  instead; this also covers Alt+N. In a private (incognito) window, where
+  Quick note keeps nothing, the menu's "Quick note for this site" opens the
+  TabVault page.
+- **Good to know.** With "Toolbar button opens: Side panel" and two windows,
+  a click in the very instant you switch windows can still follow the tab
+  you came from: the side panel opens where the box was meant, or (rarely,
+  right after Chrome had TabVault asleep) the full page opens where the
+  panel was meant. A second click does the right thing.
+
+- **Quick note is now Alt+N** (N for note). 1.8.0 asked Chrome for
+  Alt+Shift+N, but Chrome on Windows and Linux keeps that key for its own
+  split view, and Chrome never gives an extension a key it uses itself. So
+  the shortcut had no key at all, and pressing it opened split view. Alt+N
+  is not used by Chrome on Windows, Linux or ChromeOS (checked 2026-12-13).
+  On a Mac the key stays Option+Shift+N: Option+N is the Mac keyboard's own
+  key for typing ñ. Option+Shift+N is free in Chrome for Mac (not yet tried
+  on a Mac); Chrome's Mac list puts split view on Command+Option+N.
+- **If you already have 1.8.0** the update gives Quick note the new key by
+  itself when it had none or still had the old default (checked with a
+  local copy; a store update is on the checklist). A key you chose
+  yourself is kept. If another extension already holds Alt+N, Quick note
+  stays without a key: set one at `chrome://extensions/shortcuts`.
+- **TabVault shows the key you really have.** The shortcuts panel (?), the
+  ⋯ menu and the palette read each browser shortcut from Chrome instead of
+  printing one from memory. When a shortcut has no key they say so and name
+  the page where you set it, and the Notes section has a one-line reminder
+  with a button that opens that page.
+- **Good to know.** While Alt+N belongs to Quick note, a web page that uses
+  Alt+N for something of its own no longer receives it (Option+Shift+N on a
+  Mac, including the character it types). If that gets in
+  your way, pick another key at `chrome://extensions/shortcuts`.
+- **Found on the way, not changed.** Alt+Shift+T (Open TabVault) is Chrome's
+  own "focus the toolbar" key on Windows, Linux and ChromeOS, so that
+  shortcut has no key there until you set one; the shortcuts panel now says
+  so. Alt+Shift+F (Focus mode) is free in Chrome's lists for every platform.
+
 ## 1.8.0 — 2026-12-11 "Quick note"
 
 A place to leave yourself a note about a site, without leaving the page.
 
-- **Quick note.** Press **Alt+Shift+N** on any web page: a small box opens
+- **Quick note.** Press **Alt+Shift+N** (Alt+N since 1.8.1, see above) on any web page: a small box opens
   at the top right. Type, press Enter, done. The note is kept for that
   whole site (for example everything on github.com); the switch beside
   Save keeps it for **All sites** instead (Tab, then Space). Shift+Enter
