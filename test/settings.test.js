@@ -68,6 +68,27 @@ test("actionBehavior: the panel setting lets Chrome open the side panel on the c
   assert.deepEqual(actionBehavior(undefined), { openPanelOnActionClick: false, title: "Open TabVault" });
 });
 
+test("actionBehavior (1.8.1): a tab in front with the notes badge turns Chrome's open-on-click off, so the click reaches the worker", () => {
+  assert.deepEqual(actionBehavior(withDefaults({ actionOpens: "panel" }), true), { openPanelOnActionClick: false, title: "Open TabVault side panel" }, "the title stays the toolbar's");
+  assert.deepEqual(actionBehavior(withDefaults({ actionOpens: "panel" }), false), { openPanelOnActionClick: true, title: "Open TabVault side panel" });
+  assert.deepEqual(actionBehavior(withDefaults({}), true), { openPanelOnActionClick: false, title: "Open TabVault" }, "page mode never lets Chrome open the panel");
+});
+
+const { ACTION_MENU, ACTION_MENU_LIMIT } = require("../lib/settings.js");
+test("the toolbar button's right-click menu (1.8.1): full page, side panel, Quick note, Focus, within Chrome's limit", () => {
+  assert.deepEqual(ACTION_MENU.map((m) => [m.id, m.title]), [
+    ["tabvault-open-page", "Open TabVault in a full page"],
+    ["tabvault-open-panel", "Open TabVault in the side panel"],
+    ["tabvault-quick-note", "Quick note for this site"],
+    ["tabvault-focus", "Focus this window"],
+  ]);
+  assert.equal(ACTION_MENU_LIMIT, 6, "chrome.contextMenus.ACTION_MENU_TOP_LEVEL_LIMIT");
+  assert.ok(ACTION_MENU.length <= ACTION_MENU_LIMIT);
+  assert.equal(new Set(ACTION_MENU.map((m) => m.id)).size, ACTION_MENU.length, "no item twice");
+  assert.equal(new Set(ACTION_MENU.map((m) => m.title)).size, ACTION_MENU.length);
+  assert.ok(Object.isFrozen(ACTION_MENU) && Object.isFrozen(ACTION_MENU[0]));
+});
+
 test("bookmarks (1.6): off by default and only true turns it on; five backups kept unless 1 to 50 is stored", () => {
   assert.equal(DEFAULT_SETTINGS.bookmarks, false);
   assert.equal(withDefaults({}).bookmarks, false, "a 1.5 store has no key");

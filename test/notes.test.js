@@ -72,7 +72,7 @@ test("the worker takes the box's messages only from the frame page in a sub-fram
   assert.equal(N.isNoteFrameSender(frameSender({ url: own + "app/index.html" }), own, RID), false, "the dashboard in a frame is not the box");
   assert.equal(N.isNoteFrameSender(frameSender({ url: own + "app/quick-note-frame.html.evil" }), own, RID), false);
   assert.equal(N.isNoteFrameSender(null, own, RID), false);
-  assert.deepEqual(N.NOTE_FRAME_TYPES, ["noteBoxOpen", "noteBoxDrawn", "noteAdd", "noteOpenAll", "noteBoxClose"], "no delete, no edit, no import from the box");
+  assert.deepEqual(N.NOTE_FRAME_TYPES, ["noteBoxOpen", "noteBoxDrawn", "noteAdd", "noteOpenAll", "noteOpenTabVault", "noteBoxClose"], "no delete, no edit, no import from the box");
 });
 
 test("a TabVault page is the dashboard tab or the side panel, never the frame page and never a sub-frame", () => {
@@ -297,8 +297,8 @@ test("notesFor: this site's notes and the all-sites notes apart, newest first", 
 test("noteBadge: the count of this site's notes only, never the all-sites ones", () => {
   const list = [note({ id: "a" }), note({ id: "b" }), note({ id: "c", scope: "all", host: "" }), note({ id: "d", host: "other.com" })];
   const tab = { url: "https://www.github.com/x", incognito: false };
-  assert.deepEqual(N.noteBadge({ tab, notes: list, show: true, focusOn: false }), { text: "2", title: "2 notes for github.com", host: "github.com" });
-  assert.deepEqual(N.noteBadge({ tab: { url: "https://other.com/" }, notes: list, show: true, focusOn: false }), { text: "1", title: "1 note for other.com", host: "other.com" });
+  assert.deepEqual(N.noteBadge({ tab, notes: list, show: true, focusOn: false }), { text: "2", title: "2 notes for this site (github.com): click to open them", host: "github.com" });
+  assert.deepEqual(N.noteBadge({ tab: { url: "https://other.com/" }, notes: list, show: true, focusOn: false }), { text: "1", title: "1 note for this site (other.com): click to open it", host: "other.com" });
 });
 
 test("noteBadge: nothing when the site has no notes, the setting is off, focus is on, or the tab is private or not a web page", () => {
@@ -446,4 +446,57 @@ test("export then import into an empty store gives the same notes back", async (
   await N.writeNotes(to, merged.list);
   assert.deepEqual(await N.readNotes(to), await N.readNotes(from));
   assert.equal(N.mergeNotes(await N.readNotes(to), X.parseImport(file).notes).added, 0, "a second import adds nothing");
+});
+
+// ---- the toolbar click (1.8.1) ------------------------------------------------------------------------
+test("noteActionTitle: how many notes and what the click does, singular and plural", () => {
+  assert.equal(N.noteActionTitle(1, "github.com"), "1 note for this site (github.com): click to open it");
+  assert.equal(N.noteActionTitle(2, "github.com"), "2 notes for this site (github.com): click to open them");
+  assert.equal(N.noteActionTitle(1000, "a.com"), "1000 notes for this site (a.com): click to open them");
+});
+
+const ctxOf = (over = {}) => ({ settings: withDefaults(over.settings || {}), notes: over.notes || [note({ id: "a" }), note({ id: "b" })], focusOn: Boolean(over.focusOn) });
+const webTab = (url, over = {}) => ({ id: 5, windowId: 2, url, status: "complete", incognito: false, ...over });
+test("actionClickPlan: a tab with the notes badge opens the box; without it the click does what it did before", () => {
+  const plan = (tab, over) => N.actionClickPlan({ tab, ctx: ctxOf(over), ownPrefix: own });
+  assert.deepEqual(plan(webTab("https://github.com/x")), { do: "box", where: "page", host: "github.com" });
+  assert.deepEqual(plan(webTab("https://www.github.com/x"), { settings: { actionOpens: "panel" } }), { do: "box", where: "panel", host: "github.com" }, "panel mode: the box too");
+  assert.deepEqual(plan(webTab("https://other.com/")), { do: "open", where: "page", host: "" }, "no notes for this site");
+  assert.deepEqual(plan(webTab("https://other.com/"), { settings: { actionOpens: "panel" } }), { do: "open", where: "panel", host: "" });
+  assert.deepEqual(plan(webTab("https://other.com/"), { notes: [note({ scope: "all", host: "" })] }), { do: "open", where: "page", host: "" }, "an all-sites note gives no badge");
+  assert.deepEqual(plan(webTab("chrome://settings/")), { do: "open", where: "page", host: "" });
+  assert.deepEqual(plan(webTab(own + "app/index.html")), { do: "open", where: "page", host: "" }, "a TabVault page");
+});
+
+test("actionClickPlan: the notes badge off, Focus mode on, or a private tab: exactly as before", () => {
+  const plan = (tab, over) => N.actionClickPlan({ tab, ctx: ctxOf(over), ownPrefix: own });
+  const t = webTab("https://github.com/x");
+  assert.deepEqual(plan(t, { settings: { notesBadge: false } }), { do: "open", where: "page", host: "" });
+  assert.deepEqual(plan(t, { settings: { notesBadge: false, actionOpens: "panel" } }), { do: "open", where: "panel", host: "" });
+  assert.deepEqual(plan(t, { focusOn: true }), { do: "open", where: "page", host: "" }, "the focus dot is on the badge, so the click is the usual one");
+  assert.deepEqual(plan({ ...t, incognito: true }), { do: "open", where: "page", host: "" });
+});
+
+test("actionClickPlan: a site with notes whose page cannot take the box opens the Notes section for that site", () => {
+  const plan = (tab, over) => N.actionClickPlan({ tab, ctx: ctxOf(over), ownPrefix: own });
+  assert.deepEqual(plan(webTab("https://github.com/x", { status: "loading" })), { do: "notes", where: "page", host: "github.com" });
+  assert.deepEqual(plan(webTab("", { status: "loading", pendingUrl: "https://github.com/x" }), { settings: { actionOpens: "panel" } }), { do: "notes", where: "panel", host: "github.com" });
+  const store = [note({ id: "s", host: "chromewebstore.google.com" })];
+  assert.deepEqual(plan(webTab("https://chromewebstore.google.com/detail/x"), { notes: store }), { do: "notes", where: "page", host: "chromewebstore.google.com" }, "the Web Store");
+  assert.deepEqual(plan({ url: "https://github.com/x", status: "complete" }), { do: "notes", where: "page", host: "github.com" }, "no tab id: no box");
+});
+
+test("actionClickPlan: a cold worker (nothing read yet) waits, whatever the tab", () => {
+  assert.deepEqual(N.actionClickPlan({ tab: webTab("https://github.com/x"), ctx: null, ownPrefix: own }), { do: "wait", where: "", host: "" });
+  assert.deepEqual(N.actionClickPlan({ tab: webTab("https://github.com/x"), ctx: {}, ownPrefix: own }), { do: "wait", where: "", host: "" });
+  assert.deepEqual(N.actionClickPlan(), { do: "wait", where: "", host: "" });
+  assert.deepEqual(N.actionClickPlan({ tab: null, ctx: ctxOf(), ownPrefix: own }), { do: "open", where: "page", host: "" }, "no tab: the usual click");
+});
+
+test("groupNotes with a site (the click's fallback): only that site's notes, newest first, whatever the filter", () => {
+  const list = [note({ id: "a", createdAt: 1 }), note({ id: "b", createdAt: 5 }), note({ id: "c", host: "other.com" }), note({ id: "d", scope: "all", host: "" })];
+  assert.deepEqual(N.groupNotes(list, "", "github.com").map((g) => [g.key, g.notes.map((n) => n.id)]), [["github.com", ["b", "a"]]]);
+  assert.deepEqual(N.groupNotes(list, "all", "www.github.com").map((g) => g.key), ["github.com"], "the host is cleaned; the filter does not apply");
+  assert.deepEqual(N.groupNotes(list, "", "nothing.com"), []);
+  assert.deepEqual(N.groupNotes(list, "", "not a host").map((g) => g.key), ["all", "github.com", "other.com"], "a bad site is no filter");
 });

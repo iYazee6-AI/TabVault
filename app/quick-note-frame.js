@@ -9,8 +9,8 @@
 // ago and that this document is that frame (the one-time word in the address is checked together
 // with the tab and the time, and is worth nothing alone). A copy made by a page gets a refusal and
 // stays empty. It listens to no window message at all; it talks only to the worker. The only
-// things it can ask: the notes to show, save this text, open the Notes section, close me (and it
-// says when it has drawn). There is no way to delete or change a note from here. Text nodes only.
+// things it can ask: the notes to show, save this text, open the Notes section, open the TabVault
+// page (1.8.1), close me (and it says when it has drawn). There is no way to delete or change a note from here. Text nodes only.
 //
 // It never leaves an empty frame behind: refused, closed, or unable to say that it drew, it goes
 // to a blank page, and the holder on the page removes itself when its frame loads a second time
@@ -84,6 +84,8 @@
     });
     const save = el("button", { type: "button", id: "qn-save" }, "Save");
     const openAll = hasNotes ? el("button", { type: "button", id: "qn-open-all" }, "Open all notes") : null;
+    // 1.8.1: the toolbar click opens this box on a site with notes, so TabVault itself is one click on.
+    const openTv = el("button", { type: "button", id: "qn-open-tabvault", title: "Open the TabVault page" }, "Open TabVault");
     const status = el("div", { id: "qn-status", role: "status", "aria-live": "polite" });
     const say = (text, bad) => { status.textContent = text; status.className = bad ? "bad" : ""; };
     const hint = (key, text) => el("span", {}, el("kbd", {}, key), ` ${text}`);
@@ -92,7 +94,7 @@
       ...(site.length ? [el("div", { class: "qn-heading" }, String(data.siteHeading || "")), ...site.map((n) => card(n, "This site"))] : []),
       ...(everywhere.length ? [el("div", { class: "qn-heading" }, String(data.allHeading || "")), ...everywhere.map((n) => card(n, "All sites"))] : [])) : null;
     const box = el("div", { id: "qn-box", role: "dialog", "aria-label": "TabVault quick note" },
-      el("div", { class: "qn-head" }, el("div", { class: "qn-title" }, "Quick note"), el("div", { class: "qn-host" }, siteName)),
+      el("div", { class: "qn-head" }, el("div", { class: "qn-title" }, "Quick note"), el("div", { class: "qn-host" }, siteName), openTv),
       list,
       el("label", { class: hasNotes ? "qn-label" : "qn-label grow" }, hasNotes ? "Add another" : "Your note", area),
       el("div", { class: "qn-row" }, group, el("div", { class: "qn-space" }), openAll, save),
@@ -125,6 +127,7 @@
     }
     save.addEventListener("click", (e) => { if (e.isTrusted) saveNote(); });
     if (openAll) openAll.addEventListener("click", (e) => { if (e.isTrusted) send({ type: "noteOpenAll" }).then((r) => (r === null ? say(GONE, true) : close())); });
+    openTv.addEventListener("click", (e) => { if (e.isTrusted) send({ type: "noteOpenTabVault" }).then((r) => (r === null ? say(GONE, true) : close())); });
     // Enter saves, Shift+Enter is a new line, Esc closes; Tab moves on as in any form.
     box.addEventListener("keydown", (e) => {
       if (!e.isTrusted) return;

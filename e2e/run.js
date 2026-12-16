@@ -14,7 +14,7 @@ const BASE = `http://localhost:${PORT}/test-pages`;
 // extensions), so no window appears on the screen; the same switch as tools/screenshots.js.
 const HEADLESS = process.env.TABVAULT_HEADLESS === "1";
 
-const ORDER = ["A", "B", "C", "D", "E", "F", "G", "H", "I-a", "I-b", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "TA", "TC", "TD", "TE", "TF", "TG", "NA", "NB", "NC", "ND", "NE", "NF", "NG", "NH", "TB"];
+const ORDER = ["A", "B", "C", "D", "E", "F", "G", "H", "I-a", "I-b", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "TA", "TC", "TD", "TE", "TF", "TG", "NA", "NB", "NC", "ND", "NE", "NF", "NG", "NH", "NI", "TB"];
 // --only W,X (or TABVAULT_E2E_ONLY=W,X) runs just those scenarios. The shared fixtures and the
 // steps between scenarios still run, so a scenario alone sees the same setup as in the full run.
 const onlyArg = process.argv.indexOf("--only");
@@ -2055,7 +2055,7 @@ async function main() {
         // Both right-click items exist (update rejects for an unknown id).
         const menus = await (await worker()).evaluate(async () => {
           const out = [];
-          for (const id of ["tabvault-open-panel", "tabvault-open-page", "tabvault-focus"]) out.push([id, await chrome.contextMenus.update(id, {}).then(() => true, () => false)]);
+          for (const id of ["tabvault-open-page", "tabvault-open-panel", "tabvault-quick-note", "tabvault-focus"]) out.push([id, await chrome.contextMenus.update(id, {}).then(() => true, () => false)]);
           return Object.fromEntries(out);
         });
         assert(Object.values(menus).every(Boolean), `menu items: ${JSON.stringify(menus)}`);
@@ -2942,7 +2942,7 @@ async function main() {
         const a3 = await addNote({ text: "Shown everywhere", scope: "all" });
         assert(a1.ok && a2.ok && a3.ok, `seeding: ${JSON.stringify([a1, a2, a3])}`);
         const withNotes = await waitFor(async () => { const i = await iconOf(siteTab.id); return i.text === "2" ? i : null; }, { timeout: 8000 });
-        assert(withNotes.color === NOTE_PLATE && withNotes.title === "2 notes for localhost", `tab with notes: ${JSON.stringify(withNotes)}`);
+        assert(withNotes.color === NOTE_PLATE && withNotes.title === "2 notes for this site (localhost): click to open them", `tab with notes: ${JSON.stringify(withNotes)}`);
         const beside = await iconOf(otherTab.id);
         assert(beside.text === beside.globalText && beside.color === COUNT_PLATE && beside.title === beside.globalTitle && beside.globalColor === COUNT_PLATE, `tab without notes: ${JSON.stringify(beside)}`);
 
@@ -2971,7 +2971,7 @@ async function main() {
         const back = await waitFor(async () => { const i = await iconOf(otherTab.id); return i.text === i.globalText && i.color === COUNT_PLATE && i.title === i.globalTitle ? i : null; }, { timeout: 10000 });
 
         await addNote({ text: "Third note here", scope: "site", host: "localhost" });
-        const three = await waitFor(async () => { const i = await iconOf(siteTab.id); return i.text === "3" && i.title === "3 notes for localhost" ? i : null; }, { timeout: 8000 });
+        const three = await waitFor(async () => { const i = await iconOf(siteTab.id); return i.text === "3" && i.title === "3 notes for this site (localhost): click to open them" ? i : null; }, { timeout: 8000 });
 
         // Focus mode's dot wins everywhere while it is on.
         const ownWindow = await appPage.evaluate(() => chrome.tabs.getCurrent().then((x) => x.windowId));
@@ -3800,6 +3800,217 @@ async function main() {
         await appPage.evaluate(async () => { if (window.__e2eGetAll) { chrome.commands.getAll = window.__e2eGetAll; await window.TabVaultApp.refreshCommandKeys(); } }).catch(() => {});
         if (shortcutsTab) await ev((id) => chrome.tabs.remove(id), shortcutsTab.id).catch(() => {});
         await clearNotes().catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // NI. The toolbar click and the notes (1.8.1). Playwright cannot click the toolbar button, so
+    // the click is self.onActionClick(tab), the function chrome.action.onClicked calls with the tab
+    // Chrome hands it. chrome.sidePanel.open is a stub that records its calls (a real call outside
+    // a gesture is refused); the calls are read before any await, so a call made inside the
+    // click's gesture shows as synchronous. The harness copy holds <all_urls>, so the injection
+    // here does not prove the click's activeTab grant: that is a real-install check. Panel mode's
+    // own open-on-click is read with chrome.sidePanel.getPanelBehavior: Chrome opens the panel
+    // itself (and sends no click) only while the tab in front has no notes badge.
+    // ---------------------------------------------------------------
+    if (want("NI")) {
+      let winId = null;
+      const extra = [];
+      let step = "setup";
+      const click = (tab, panelFails = false, cold = false) => ev(async ({ t, bad, coldNow }) => {
+        const real = chrome.sidePanel.open;
+        const calls = [];
+        chrome.sidePanel.open = (opts) => { calls.push(opts); return bad ? Promise.reject(new Error("no gesture any more")) : Promise.resolve(); };
+        try {
+          if (coldNow) self.coldClickCtx(); // in the same task as the click: nothing can warm it in between
+          const p = self.onActionClick(t);
+          const syncCalls = calls.slice(); // before any await: a call here was made inside the gesture
+          const reply = await p;
+          const { noteRequest } = await chrome.storage.session.get("noteRequest");
+          return { reply, syncCalls, calls: calls.slice(), stubbed: chrome.sidePanel.open !== real, request: noteRequest || null };
+        } finally { chrome.sidePanel.open = real; }
+      }, { t: tab, bad: Boolean(panelFails), coldNow: Boolean(cold) });
+      const behavior = () => ev(() => chrome.sidePanel.getPanelBehavior().then((b) => b.openPanelOnActionClick));
+      const setSettings = async (s) => { await appPage.evaluate((x) => window.TabVaultApp.saveSettings(x), s); await ev(() => self.loadClickCtx().then(() => true)); };
+      const appTabId = await appPage.evaluate(() => chrome.tabs.getCurrent().then((x) => x.id));
+      const appInFront = () => ev(async (id) => { const t = await chrome.tabs.get(id); return t.active && (await chrome.windows.get(t.windowId)).focused; }, appTabId);
+      const pageTabsCount = () => ev(() => chrome.tabs.query({ url: chrome.runtime.getURL("app/index.html") + "*" }).then((ts) => ts.length));
+      const putInFront = async (tabId) => {
+        await ev(async ({ w, id }) => { await chrome.windows.update(w, { focused: true }); await chrome.tabs.update(id, { active: true }); }, { w: winId, id: tabId });
+      };
+      const noBoxIn = async (page) => { await new Promise((r) => setTimeout(r, 600)); return (await boxState(page)) === null; };
+      const shownSites = (page) => page.evaluate(() => ({ open: !document.getElementById("notes-list").hidden, sites: [...document.querySelectorAll("#notes-list .ngroup")].map((g) => g.dataset.site), chip: (document.getElementById("notes-site-chip") || {}).textContent || "" }));
+      const facts = {};
+      try {
+        await resetUi();
+        await clearNotes();
+        await setSettings({ actionOpens: "page", notesBadge: true });
+        const tabs = await makeWindow([`${BASE}/one.html?ni=site`, `${LOCAL_127}/two.html?ni=other`]);
+        winId = tabs[0].windowId;
+        const siteTab = tabs[0];
+        const otherTab = tabs[1];
+        await addNote({ text: "Ask about the invoice", scope: "site", host: "localhost" });
+        await new Promise((r) => setTimeout(r, 20));
+        await addNote({ text: "The login is the work one", scope: "site", host: "localhost" });
+        await addNote({ text: "Everywhere note", scope: "all" });
+        step = "the tooltip";
+        const icon = await waitFor(async () => { const i = await iconOf(siteTab.id); return i.text === "2" ? i : null; }, { timeout: 8000 });
+        assert(icon.title === "2 notes for this site (localhost): click to open them", `tooltip: ${JSON.stringify(icon.title)}`);
+        const otherIcon = await iconOf(otherTab.id);
+        assert(otherIcon.title === "Open TabVault" && otherIcon.title === otherIcon.globalTitle, `tooltip without notes: ${JSON.stringify(otherIcon.title)}`);
+        facts.tooltip = icon.title;
+
+        step = "a click on a site with notes opens the box";
+        const sitePage = await notePage("one.html?ni=site");
+        const otherPage = await notePage("two.html?ni=other");
+        await putInFront(siteTab.id);
+        await sitePage.bringToFront();
+        await ev(() => self.loadClickCtx().then(() => true));
+        const c1 = await click(await tabNow(siteTab.id));
+        assert(c1.stubbed && c1.reply.did === "box" && c1.reply.host === "localhost" && !c1.reply.late && c1.calls.length === 0, `noted click: ${JSON.stringify(c1)}`);
+        const box = await waitFor(async () => { const b = await boxState(sitePage); return b && b.focusIsArea ? b : null; }, { timeout: 10000 });
+        assert(box.text.includes("2 notes for this site") && box.text.includes("The login is the work one") && box.text.includes("Ask about the invoice") && box.text.includes("Open TabVault") && box.text.includes("Open all notes") && box.scope === "site", `box from the click: ${box.text}`);
+        // A picture of the real box for the docs (e2e/.tmp/note-click-box.png): the top right of the
+        // page, once two frames are painted. Only a picture: a failure here never fails the scenario.
+        await sitePage.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(res, 250)))));
+        await sitePage.evaluate(() => window.innerWidth).then((w) => sitePage.screenshot({ path: path.join(ROOT, "note-click-box.png"), clip: { x: w - 440, y: 0, width: 440, height: 540 } })).catch((e) => console.log("NI: no picture of the box:", e.message));
+        step = "the box's Open TabVault button";
+        await noteFrameOf(sitePage).focus("#qn-open-tabvault");
+        const tabsBeforeOpen = await pageTabsCount();
+        await sitePage.keyboard.press("Enter");
+        await waitFor(async () => (await appInFront()) && (await boxState(sitePage)) === null && (await holderState(siteTab.id)) === null, { timeout: 8000 });
+        assert((await pageTabsCount()) === tabsBeforeOpen, "Open TabVault opened a second TabVault tab");
+
+        step = "a click on a site without notes opens the page";
+        await putInFront(otherTab.id);
+        await otherPage.bringToFront();
+        const c2 = await click(await tabNow(otherTab.id));
+        assert(c2.reply.did === "page" && c2.calls.length === 0, `un-noted click: ${JSON.stringify(c2)}`);
+        await waitFor(appInFront, { timeout: 5000 });
+        assert(await noBoxIn(otherPage), "a box opened on the site without notes");
+        const versionTab = await ev((w) => chrome.tabs.create({ windowId: w, url: "chrome://version/", active: false }), winId);
+        extra.push(versionTab.id);
+        const versionNow = await waitFor(async () => { const t = await tabNow(versionTab.id); return t.status === "complete" && String(t.url).startsWith("chrome://") ? t : null; }, { timeout: 10000 });
+        const c2b = await click(versionNow);
+        assert(c2b.reply.did === "page", `chrome:// page click: ${JSON.stringify(c2b.reply)}`);
+
+        step = "a click that wakes the worker (cold memory)";
+        await putInFront(siteTab.id);
+        await sitePage.bringToFront();
+        const c3 = await click(await tabNow(siteTab.id), false, true);
+        assert(c3.reply.did === "box" && c3.reply.late === true && c3.calls.length === 0, `cold noted click: ${JSON.stringify(c3)}`);
+        await waitFor(() => boxState(sitePage), { timeout: 10000 });
+        await sitePage.keyboard.press("Escape");
+        await waitFor(async () => (await boxState(sitePage)) === null, { timeout: 5000 });
+
+        step = "panel mode: Chrome's own open-on-click follows the tab in front";
+        await setSettings({ actionOpens: "panel" });
+        await putInFront(siteTab.id);
+        const offOnNoted = await waitFor(async () => ((await behavior()) === false ? "off" : null), { timeout: 8000 });
+        const c4 = await click(await tabNow(siteTab.id));
+        assert(c4.reply.did === "box" && c4.calls.length === 0, `panel mode, noted click: ${JSON.stringify(c4)}`);
+        await waitFor(() => boxState(sitePage), { timeout: 10000 });
+        await sitePage.keyboard.press("Escape");
+        await waitFor(async () => (await boxState(sitePage)) === null, { timeout: 5000 });
+        await putInFront(otherTab.id);
+        const onOnPlain = await waitFor(async () => ((await behavior()) === true ? "on" : null), { timeout: 8000 });
+        // Chrome opens the panel itself there; should the click still reach the worker (the tab
+        // navigated in that instant), the worker opens the panel inside the gesture.
+        const c5 = await click(await tabNow(otherTab.id));
+        assert(c5.reply.did === "panel" && c5.syncCalls.length === 1 && c5.syncCalls[0].windowId === winId && !c5.reply.late, `panel mode, un-noted click: ${JSON.stringify(c5)}`);
+        await putInFront(siteTab.id);
+        await waitFor(async () => (await behavior()) === false, { timeout: 8000 });
+        // The race: the click comes while the tab in front has just gone to a site without notes.
+        const c6 = await click({ ...(await tabNow(siteTab.id)), url: `${LOCAL_127}/two.html?ni=raced` });
+        assert(c6.reply.did === "panel" && c6.syncCalls.length === 1, `click as the tab navigates away: ${JSON.stringify(c6)}`);
+        step = "panel mode, cold memory, a site without notes";
+        const c7 = await click(await tabNow(otherTab.id), true, true);
+        assert(c7.reply.did === "page" && c7.reply.late && c7.syncCalls.length === 0 && c7.calls.length === 1, `cold panel click, panel refused: ${JSON.stringify(c7)}`);
+        const c7b = await click(await tabNow(otherTab.id), false, true);
+        assert(c7b.reply.did === "panel" && c7b.reply.late && c7b.syncCalls.length === 0, `cold panel click, panel allowed: ${JSON.stringify(c7b)}`);
+
+        step = "a page that cannot take the box (panel mode)";
+        await addNote({ text: "Reply to the review", scope: "site", host: "chromewebstore.google.com" });
+        await ev(() => self.loadClickCtx().then(() => true));
+        const storeTab = { ...(await tabNow(otherTab.id)), url: "https://chromewebstore.google.com/detail/x", title: "Store page", status: "complete" };
+        const c8 = await click(storeTab);
+        assert(c8.reply.did === "notes-panel" && c8.syncCalls.length === 1 && c8.syncCalls[0].windowId === winId, `web store click, panel mode: ${JSON.stringify(c8)}`);
+        assert(c8.request && c8.request.kind === "show" && c8.request.target === "panel" && c8.request.host === "chromewebstore.google.com" && c8.request.windowId === winId, `request: ${JSON.stringify(c8.request)}`);
+        const panelTab = await ev(({ w, u }) => chrome.tabs.create({ windowId: w, url: u, active: false }), { w: winId, u: `${ownPrefix}app/index.html?panel=1` });
+        extra.push(panelTab.id);
+        const panelPage = await notePage("index.html?panel=1");
+        attachPageListeners(panelPage);
+        const inPanel = await waitFor(async () => { const s = await shownSites(panelPage); return s.open && s.sites.length ? s : null; }, { timeout: 10000 });
+        assert(inPanel.sites.join() === "chromewebstore.google.com" && inPanel.chip.includes("Only chromewebstore.google.com"), `panel's Notes section: ${JSON.stringify(inPanel)}`);
+        const c9 = await click({ ...(await tabNow(siteTab.id)), status: "loading" }, true);
+        assert(c9.reply.did === "notes-page" && c9.syncCalls.length === 1 && c9.request.target === "page" && c9.request.host === "localhost", `loading tab, panel refused: ${JSON.stringify(c9)}`);
+
+        step = "a page that cannot take the box (page mode)";
+        await setSettings({ actionOpens: "page" });
+        await appPage.bringToFront();
+        await resetUi();
+        const c10 = await click({ ...(await tabNow(siteTab.id)), status: "loading" });
+        assert(c10.reply.did === "notes-page" && c10.calls.length === 0 && c10.request.kind === "show" && c10.request.target === "page" && c10.request.host === "localhost", `loading tab, page mode: ${JSON.stringify(c10)}`);
+        const inPage = await waitFor(async () => { const s = await shownSites(appPage); return s.open && s.sites.join() === "localhost" ? s : null; }, { timeout: 10000 });
+        assert(inPage.chip === "Only localhost ✕", `the one-site chip: ${JSON.stringify(inPage)}`);
+        await appPage.click("#notes-site-chip");
+        const allAgain = await shownSites(appPage);
+        assert(allAgain.sites.join() === "all,chromewebstore.google.com,localhost" && !allAgain.chip, `after the chip: ${JSON.stringify(allAgain)}`);
+        const refused = await ev(async (t) => {
+          const real = chrome.scripting.executeScript;
+          chrome.scripting.executeScript = () => Promise.reject(new Error("Cannot access contents of the page."));
+          try { return { reply: await self.onActionClick(t), stubbed: chrome.scripting.executeScript !== real }; } finally { chrome.scripting.executeScript = real; }
+        }, await tabNow(siteTab.id));
+        assert(refused.stubbed && refused.reply.did === "notes-page" && refused.reply.why.includes("refused"), `script refused: ${JSON.stringify(refused)}`);
+        await waitFor(async () => { const s = await shownSites(appPage); return s.sites.join() === "localhost"; }, { timeout: 10000 });
+        step = "the tab moved on during the click";
+        const moved = await ev(async (t) => {
+          const real = chrome.tabs.get;
+          chrome.tabs.get = (id) => real.call(chrome.tabs, id).then((x) => ({ ...x, url: "chrome://newtab/" }));
+          try { return { reply: await self.onActionClick(t), stubbed: chrome.tabs.get !== real }; } finally { chrome.tabs.get = real; }
+        }, await tabNow(siteTab.id));
+        assert(moved.stubbed && moved.reply.did === "page" && moved.reply.why === "the tab moved on" && (await holderState(siteTab.id)) === null, `moved on: ${JSON.stringify(moved)}`);
+        const priv = await click({ ...(await tabNow(siteTab.id)), incognito: true });
+        assert(priv.reply.did === "page", `incognito tab: ${JSON.stringify(priv.reply)}`);
+
+        step = "the notes badge off: exactly as before";
+        await setSettings({ notesBadge: false });
+        await putInFront(siteTab.id);
+        await sitePage.bringToFront();
+        const c11 = await click(await tabNow(siteTab.id));
+        assert(c11.reply.did === "page" && c11.calls.length === 0, `badge off, page mode: ${JSON.stringify(c11)}`);
+        assert(await noBoxIn(sitePage), "a box opened with the notes badge off");
+        const offTitle = await waitFor(async () => { const i = await iconOf(siteTab.id); return i.title === "Open TabVault" && i.text === i.globalText ? i : null; }, { timeout: 8000 });
+        await setSettings({ actionOpens: "panel" });
+        await putInFront(siteTab.id);
+        const nativeOn = await waitFor(async () => ((await behavior()) === true ? "on" : null), { timeout: 8000 });
+        await setSettings({ actionOpens: "page", notesBadge: true });
+        assert((await behavior()) === false, "page mode left Chrome's open-on-click on");
+
+        step = "the right-click menu";
+        const menu = await ev(async () => {
+          const out = [];
+          for (const m of self.TabVault.ACTION_MENU) out.push({ id: m.id, title: m.title, exists: await chrome.contextMenus.update(m.id, {}).then(() => true, () => false) });
+          return { items: out, limit: chrome.contextMenus.ACTION_MENU_TOP_LEVEL_LIMIT };
+        });
+        assert(menu.items.map((m) => m.title).join("|") === "Open TabVault in a full page|Open TabVault in the side panel|Quick note for this site|Focus this window" && menu.items.every((m) => m.exists) && menu.items.length <= menu.limit, `menu: ${JSON.stringify(menu)}`);
+        await putInFront(siteTab.id);
+        await sitePage.bringToFront();
+        const viaMenu = await ev((t) => self.onActionMenu({ menuItemId: "tabvault-quick-note" }, t), await tabNow(siteTab.id));
+        assert(viaMenu === "note", `menu item answered ${viaMenu}`);
+        await waitFor(() => boxState(sitePage), { timeout: 10000 });
+        await sitePage.keyboard.press("Escape");
+        await waitFor(async () => (await boxState(sitePage)) === null, { timeout: 5000 });
+        record("NI", "PASS", `tooltip on the noted tab "${facts.tooltip}", elsewhere "${otherIcon.title}"; page mode: the click on localhost (2 notes) opened the box with its notes, focus in the text area and an Open TabVault button, which brought the TabVault tab to the front and closed the box; the click on 127.0.0.1 (no notes) and on chrome://version opened the page; a click that found the worker's memory cold read it and opened the box. Panel mode: Chrome's own open-on-click ${offOnNoted} with the noted tab in front, ${onOnPlain} with the plain one; the noted click opened the box with no panel call; an un-noted click and a click as the tab navigated away called sidePanel.open synchronously (window ${winId}); cold and un-noted: the panel tried after the read, the page when refused. A page that cannot take the box: the Web Store address (a note for it) opened the side panel inside the gesture with a show request, and the ?panel=1 page showed only that site's notes; a loading tab opened the page's Notes section filtered to localhost (chip "${inPage.chip}", which shows every note again); the script refused: the same; the tab moved on during the click: the page; an incognito tab: the page. Notes badge off: page mode opened the page, the tooltip "${offTitle.title}", panel mode left Chrome's open-on-click ${nativeOn}. Menu: ${menu.items.map((m) => `"${m.title}"`).join(", ")} (${menu.items.length} of ${menu.limit}); its Quick note item opened the box. Not proven by machine: a real click on the button (Chrome's activeTab grant and the panel's gesture) and the menu Chrome draws.`);
+      } catch (e) {
+        record("NI", "FAIL", `${step}: ${e.message}`);
+      } finally {
+        await appPage.evaluate(() => window.TabVaultApp.saveSettings({ actionOpens: "page", notesBadge: true })).catch(() => {});
+        await clearNotes().catch(() => {});
+        for (const id of extra) await ev((tid) => chrome.tabs.remove(tid), id).catch(() => {});
+        if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
         await appPage.bringToFront().catch(() => {});
         await resetUi().catch(() => {});
       }

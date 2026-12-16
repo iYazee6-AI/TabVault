@@ -14,8 +14,10 @@
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const send = (msg) => chrome.runtime.sendMessage(msg).catch((e) => ({ ok: false, error: e.message || String(e) }));
 
-  // filter: "" (All), "all" (All sites notes) or "site" (By site). undo: { notes, timer } after a delete.
-  const st = { notes: [], open: false, filter: "", undo: null, handled: new Set() };
+  // filter: "" (All), "all" (All sites notes) or "site" (By site). site (1.8.1): one site only, set
+  // by the toolbar click on a site whose page cannot take the box; any chip clears it.
+  // undo: { notes, timer } after a delete.
+  const st = { notes: [], open: false, filter: "", site: "", undo: null, handled: new Set() };
 
   async function loadNotes() {
     st.notes = await TV.readNotes(chrome.storage.local).catch(() => []);
@@ -66,13 +68,17 @@
         el("button", { type: "button", class: "n-delete", onclick: () => deleteNote(n) }, "Delete")));
   }
   function chip(value, label) {
-    const on = st.filter === value;
-    return el("button", { type: "button", class: on ? "nchip on" : "nchip", "aria-pressed": String(on), dataset: { filter: value || "everything" }, onclick: () => { st.filter = value; renderNotes(); } }, label);
+    const on = !st.site && st.filter === value;
+    return el("button", { type: "button", class: on ? "nchip on" : "nchip", "aria-pressed": String(on), dataset: { filter: value || "everything" }, onclick: () => { st.filter = value; st.site = ""; renderNotes(); } }, label);
+  }
+  // The one-site chip: pressed while the section shows one site only; a click shows everything again.
+  function siteChip() {
+    return el("button", { type: "button", class: "nchip on", "aria-pressed": "true", id: "notes-site-chip", dataset: { filter: "one-site" }, title: "Show every note again", onclick: () => { st.site = ""; st.filter = ""; renderNotes(); } }, `Only ${st.site} ✕`);
   }
   function renderNotes() {
     const q = App.getQuery().trim();
     const matched = q ? TV.filterNotes(st.notes, q) : st.notes;
-    const groups = TV.groupNotes(matched, st.filter);
+    const groups = TV.groupNotes(matched, st.filter, st.site);
     // A search that finds notes opens the section by itself.
     const open = (st.open || Boolean(q && matched.length)) && (st.notes.length > 0 || Boolean(st.undo));
     $("notes").hidden = st.notes.length === 0 && !st.undo;
@@ -82,7 +88,7 @@
     $("notes-list").hidden = !open;
     if (!open) { $("notes-list").replaceChildren(); return; }
     const now = Date.now();
-    const nodes = [el("div", { class: "nchips", role: "group", "aria-label": "Which notes to show" }, chip("", "All"), chip("all", "All sites notes"), chip("site", "By site"))];
+    const nodes = [el("div", { class: "nchips", role: "group", "aria-label": "Which notes to show" }, chip("", "All"), chip("all", "All sites notes"), chip("site", "By site"), st.site ? siteChip() : null)];
     // One line when the Quick note command has no key (Chrome gives a key only when it is free).
     if (!App.commandKey("quick-note")) nodes.push(el("p", { class: "nempty", id: "notes-key-hint" }, "The Quick note shortcut has no key. ", el("button", { type: "button", class: "small", id: "notes-key-set", title: TV.SHORTCUTS_PAGE, onclick: App.openShortcutsPage }, "Set one in Chrome's shortcuts page")));
     if (st.undo) nodes.push(el("div", { class: "nundo", role: "status" }, el("span", {}, `${plural(st.undo.notes.length, "note")} deleted.`), el("button", { type: "button", id: "notes-undo", class: "small", onclick: undoDelete }, "Undo")));
@@ -97,8 +103,9 @@
     }
     $("notes-list").replaceChildren(...nodes);
   }
-  function showNotes() {
+  function showNotes(site = "") {
     st.open = true;
+    st.site = TV.cleanHost(site);
     renderNotes();
     if (st.notes.length) $("notes").scrollIntoView({ block: "nearest" });
     else toast(TV.noNotesHint(App.commandKey("quick-note")));
@@ -201,9 +208,11 @@
     if (!req || typeof req.at !== "number" || st.handled.has(req.at) || Date.now() - req.at > REQUEST_FRESH_MS) return;
     const layout = App.getLayout();
     if (req.kind === "show") {
-      if (layout !== "page") return;
+      // target "panel" (1.8.1): the side panel of that window; anything else: the full page.
+      const forMe = req.target === "panel" ? layout === "panel" && req.windowId === App.getCurrentWindowId() : layout === "page";
+      if (!forMe) return;
       st.handled.add(req.at);
-      showNotes();
+      showNotes(typeof req.host === "string" ? req.host : "");
       return;
     }
     if (req.kind !== "write") return;
