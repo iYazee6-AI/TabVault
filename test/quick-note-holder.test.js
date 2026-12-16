@@ -26,11 +26,12 @@ function fakeNode(tag, world) {
 }
 
 function world({ init = { nonce: "0123456789abcdef0123456789abcdef" }, attachShadowThrows = false } = {}) {
-  const w = { attachShadowThrows, created: [], timeouts: [], intervals: [], listeners: [], runtimeId: "ext-id" };
+  const w = { attachShadowThrows, created: [], timeouts: [], intervals: [], listeners: [], sent: [], runtimeId: "ext-id" };
   const root = fakeNode("html", w);
   w.root = root;
   const chrome = { runtime: {
     getURL: (p) => "chrome-extension://session-guid/" + p,
+    sendMessage: (m) => { w.sent.push(m); return Promise.resolve({ ok: true }); },
     onMessage: { addListener: (fn) => w.listeners.push(fn), removeListener: (fn) => { w.listeners = w.listeners.filter((x) => x !== fn); } },
   } };
   Object.defineProperty(chrome.runtime, "id", { get: () => { if (w.runtimeId === "throws") throw new Error("Extension context invalidated."); return w.runtimeId; } });
@@ -78,6 +79,7 @@ test("until the box has drawn the holder lets clicks through and shows nothing; 
   assert.equal(w.sandbox.tabvaultNoteBox.isShown(), true);
   w.tick(w.timeouts);
   assert.ok(w.host(), "a drawn box is not removed by the draw timer");
+  assert.deepEqual(w.sent, [], "a drawn box tells the worker nothing");
 });
 
 test("a box that has not drawn within the time removes its holder", () => {
@@ -90,6 +92,7 @@ test("a box that has not drawn within the time removes its holder", () => {
   assert.equal(w.sandbox.tabvaultNoteBox, null);
   assert.equal(w.listeners.length, 0);
   assert.ok(w.intervals.every((t) => t.cleared));
+  assert.equal(JSON.stringify(w.sent), JSON.stringify([{ type: "noteBoxNotDrawn", nonce: "0123456789abcdef0123456789abcdef" }]), "the worker is told, with the word and nothing of the page (1.8.1)");
 });
 
 test("the frame's second load removes the holder (refused, closed or reloaded: the frame left its page)", () => {
@@ -154,4 +157,19 @@ test("a second press replaces the holder; nothing is placed without the word; a 
   const broken = world({ attachShadowThrows: true });
   assert.throws(() => broken.run());
   assert.equal(broken.host(), null, "nothing is left on the page when the holder cannot be built");
+});
+
+test("a holder closed another way (the frame left, the worker closed it) does not tell the worker its box never drew", () => {
+  const w = world();
+  w.run();
+  const frame = w.frame();
+  frame.fire("load");
+  frame.fire("load");
+  w.tick(w.timeouts);
+  assert.deepEqual(w.sent, []);
+  const w2 = world();
+  w2.run();
+  w2.fromWorker({ type: "tabvaultNoteClose" });
+  w2.tick(w2.timeouts);
+  assert.deepEqual(w2.sent, []);
 });

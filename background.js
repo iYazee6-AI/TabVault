@@ -72,6 +72,7 @@ function applyActionBehavior() {
       const frontNoted = Boolean(TV.noteBadge({ tab: front, notes: ctx.notes, show: ctx.settings.notesBadge, focusOn: ctx.focusOn }));
       b = TV.actionBehavior(ctx.settings, frontNoted);
       if (chrome.sidePanel) await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: b.openPanelOnActionClick });
+      lastPanelOnClick = b.openPanelOnActionClick;
       await chrome.action.setTitle({ title: b.title });
     } while (actionWanted);
     return b;
@@ -182,9 +183,39 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if ((area === "local" && changes[TV.NOTES_KEY]) || (area === "session" && changes[TV.FOCUS_KEY])) applyAction();
 });
 // The tab in front changed: another tab, another window, or the tab itself went elsewhere.
-chrome.tabs.onActivated.addListener(() => applyAction());
-if (chrome.windows && chrome.windows.onFocusChanged) chrome.windows.onFocusChanged.addListener((windowId) => { if (windowId !== chrome.windows.WINDOW_ID_NONE) applyAction(); });
-chrome.tabs.onUpdated.addListener((tabId, info, tab) => { if ((info.url || info.status) && tab && tab.active) applyAction(); });
+// First the quick flip: when the worker is awake it already knows the settings, the notes, each
+// window's active tab and each tab's address, so Chrome's open-on-click is set at once, with no
+// storage read before it (a click that comes right after the switch is less likely to find the
+// old setting). The full pass then reads everything again and settles it.
+const activeByWindow = new Map();
+let lastPanelOnClick = null;
+function quickFrontBehavior(tabId, url) {
+  if (!clickCtx || !chrome.sidePanel || typeof tabId !== "number") return;
+  const c = url === undefined ? tabCache.get(tabId) : { url };
+  if (!c) return;
+  const noted = Boolean(TV.noteBadge({ tab: { url: c.url }, notes: clickCtx.notes, show: clickCtx.settings.notesBadge, focusOn: clickCtx.focusOn }));
+  const want = TV.actionBehavior(clickCtx.settings, noted).openPanelOnActionClick;
+  if (want === lastPanelOnClick) return;
+  lastPanelOnClick = want;
+  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: want }).catch(() => {});
+}
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  activeByWindow.set(windowId, tabId);
+  quickFrontBehavior(tabId);
+  applyAction();
+});
+if (chrome.windows && chrome.windows.onFocusChanged) chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  quickFrontBehavior(activeByWindow.get(windowId));
+  applyAction();
+});
+chrome.windows.onRemoved.addListener((windowId) => { activeByWindow.delete(windowId); });
+chrome.tabs.query({ active: true }).then((tabs) => { for (const t of tabs) if (!activeByWindow.has(t.windowId)) activeByWindow.set(t.windowId, t.id); }).catch(() => {});
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (!((info.url || info.status) && tab && tab.active)) return;
+  if (activeByWindow.get(tab.windowId) === tabId) quickFrontBehavior(tabId, tab.url || tab.pendingUrl || "");
+  applyAction();
+});
 
 // ---- snapshots ------------------------------------------------------------
 // All writes to `snapshots` go through this queue so bursts of changes cannot interleave.
@@ -840,6 +871,11 @@ function onActionMenu(info, tab) {
     return "page";
   }
   if (info.menuItemId === MENU_NOTE) {
+    // An incognito tab: Quick note shows nothing there, so the item opens the TabVault page.
+    if (TV.menuNoteAction(tab, OWN_PREFIX) === "page") {
+      openPage().catch((e) => console.warn("TabVault open failed", e));
+      return "page";
+    }
     // runQuickNote decides before it awaits anything (the panel fallback needs this gesture).
     runQuickNote(tab).catch((e) => console.warn("TabVault quick note failed", e));
     return "note";
@@ -1419,6 +1455,33 @@ function notesShowRequest({ host = "", target = "page", windowId = null } = {}) 
   const req = { at: Date.now(), kind: "show", target, host: TV.cleanHost(host), windowId: typeof windowId === "number" ? windowId : null };
   return { req, stored: chrome.storage.session.set({ [NOTE_REQUEST_KEY]: req }).catch(() => {}) };
 }
+// The holder says its box never drew (1.8.1; app/quick-note.js, after 8 s): the key press, the
+// click or the menu item would otherwise end in nothing. Taken only from this extension's content
+// script in frame 0 of a normal tab (isNoteHolderSender) with the word of that tab's young grant
+// (noteHolderAllows), which is then dropped (once only). The site comes from chrome.tabs, never
+// from the message. TabVault opens per the toolbar setting at that site's notes: the side panel is
+// tried (no gesture is left by now, so Chrome may refuse it), else the full page.
+async function noteHolderFailed(msg, sender) {
+  const tabId = sender.tab.id;
+  const ok = await grantWrite(async () => {
+    const grants = await readNoteGrants();
+    if (!TV.noteHolderAllows(grants[tabId], { nonce: msg.nonce, now: Date.now() })) return false;
+    delete grants[tabId];
+    await chrome.storage.session.set({ [NOTE_GRANTS_KEY]: grants });
+    return true;
+  });
+  if (!ok) return { ok: false };
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || tab.incognito) return { ok: false };
+  const host = TV.noteHost(tab.url);
+  const settings = await getSettings();
+  const page = () => showNotes({ host }).then(() => ({ ok: true, did: "notes-page", host }));
+  if (settings.actionOpens === "panel" && chrome.sidePanel && chrome.sidePanel.open) {
+    notesShowRequest({ host, target: "panel", windowId: tab.windowId });
+    return chrome.sidePanel.open({ windowId: tab.windowId }).then(() => ({ ok: true, did: "notes-panel", host }), page);
+  }
+  return page();
+}
 async function showNotes(opts = {}) {
   await notesShowRequest({ ...opts, target: "page" }).stored;
   await openPage();
@@ -1602,6 +1665,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (TV.isNoteFrameSender(sender, OWN_PREFIX, chrome.runtime.id)) {
     if (!TV.NOTE_FRAME_TYPES.includes(msg.type)) return;
     noteFrameMessage(msg, sender).then((r) => safeRespond(sendResponse, r), () => safeRespond(sendResponse, { ok: false }));
+    return true;
+  }
+  // The quick-note holder in a page's top frame (1.8.1): one message, its box never drew.
+  if (msg.type === "noteBoxNotDrawn" && TV.isNoteHolderSender(sender, OWN_PREFIX, chrome.runtime.id)) {
+    noteHolderFailed(msg, sender).then((r) => safeRespond(sendResponse, r), () => safeRespond(sendResponse, { ok: false }));
     return true;
   }
   // The veil's pill (app/focus-veil.js, injected by this worker) asks for one thing only: lift.

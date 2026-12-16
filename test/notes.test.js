@@ -500,3 +500,36 @@ test("groupNotes with a site (the click's fallback): only that site's notes, new
   assert.deepEqual(N.groupNotes(list, "", "nothing.com"), []);
   assert.deepEqual(N.groupNotes(list, "", "not a host").map((g) => g.key), ["all", "github.com", "other.com"], "a bad site is no filter");
 });
+
+// ---- 1.8.1 review: the holder's "no box", the menu item in incognito ---------------------------------
+test("isNoteHolderSender: only this extension's content script in frame 0 of a normal web tab", () => {
+  const holder = (over = {}) => ({ id: RID, url: "https://github.com/x", frameId: 0, documentId: "D0", tab: { id: 7, incognito: false }, ...over });
+  assert.equal(N.isNoteHolderSender(holder(), own, RID), true);
+  assert.equal(N.isNoteHolderSender(holder({ frameId: 3 }), own, RID), false, "a sub-frame");
+  assert.equal(N.isNoteHolderSender(holder({ id: "another" }), own, RID), false);
+  assert.equal(N.isNoteHolderSender(holder({ tab: { id: 7, incognito: true } }), own, RID), false);
+  assert.equal(N.isNoteHolderSender(holder({ tab: undefined }), own, RID), false);
+  assert.equal(N.isNoteHolderSender(holder({ documentId: "" }), own, RID), false);
+  assert.equal(N.isNoteHolderSender(holder({ url: own + "app/index.html" }), own, RID), false, "a TabVault page is not the holder");
+  assert.equal(N.isNoteHolderSender(frameSender(), own, RID), false, "the frame is not the holder");
+});
+
+test("noteHolderAllows: the word of the tab's young grant, claimed by a frame or not", () => {
+  const word = "0123456789abcdef0123456789abcdef";
+  const g = { nonce: word, at: 1000, documentId: null };
+  assert.equal(N.noteHolderAllows(g, { nonce: word, now: 9000 }), true);
+  assert.equal(N.noteHolderAllows({ ...g, documentId: "DOC" }, { nonce: word, now: 9000 }), true, "the frame asked but never drew");
+  assert.equal(N.noteHolderAllows(g, { nonce: "f".repeat(32), now: 9000 }), false, "another word");
+  assert.equal(N.noteHolderAllows(g, { nonce: word, now: 1000 + N.NOTE_HOLDER_FAIL_MS + 1 }), false, "too old");
+  assert.equal(N.noteHolderAllows(g, { nonce: word, now: 999 }), false);
+  assert.equal(N.noteHolderAllows(undefined, { nonce: word, now: 9000 }), false, "no grant (already used)");
+  assert.equal(N.noteHolderAllows({ ...g, nonce: "short" }, { nonce: "short", now: 9000 }), false);
+});
+
+test("menuNoteAction: the menu's Quick note opens the TabVault page in an incognito tab, else the shortcut's path", () => {
+  assert.equal(N.menuNoteAction({ id: 1, windowId: 1, url: "https://a.com/", status: "complete", incognito: true }, own), "page");
+  assert.equal(N.menuNoteAction({ id: 1, windowId: 1, url: "https://a.com/", status: "complete", incognito: false }, own), "note");
+  assert.equal(N.menuNoteAction({ id: 1, windowId: 1, url: "chrome://settings/", status: "complete" }, own), "note", "the panel fallback");
+  assert.equal(N.menuNoteAction(undefined, own), "note", "no tab: the dashboard fallback");
+  assert.deepEqual(N.quickNoteTarget({ id: 1, windowId: 1, url: "https://a.com/", status: "complete", incognito: true }, own), { mode: "none", host: "" }, "the incognito rule itself is unchanged");
+});
