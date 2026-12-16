@@ -3,9 +3,32 @@
 TabVault's releases, newest first, written for the person who uses it. The
 decision log with the details is `docs/HISTORY.md`.
 
-## 1.8.1 — 2026-12-13 "Quick note's key"
+## 1.8.1 — 2026-12-16 "Quick note's key, and the click"
 
 A fix: the Quick note shortcut now has a key that works, and it is shorter.
+And a click on the TabVault button now opens your notes on a site that has
+some.
+
+- **Click the TabVault button on a site with notes and the notes open.**
+  When the button shows the dark notes count for the tab you are on, one
+  click opens the Quick note box on that page, the same box as Alt+N: your
+  notes for the site are listed and you can type the next one straight
+  away. The box now has an **Open TabVault** button, so the TabVault page is
+  one click further. On a site without notes the click does what it always
+  did (the full page, or the side panel if you chose that in Settings).
+- **Where the page cannot take the box** (a page still loading, the Chrome
+  Web Store), the click opens TabVault (the full page, or the side panel if
+  you chose it) with the Notes section open and showing only that site's
+  notes. A chip "Only <site>" shows every note again.
+- **Point at the button** to see what the click does: "2 notes for this site
+  (github.com): click to open them" on a site with notes, "Open TabVault"
+  (or "Open TabVault side panel") elsewhere.
+- **The button's right-click menu**, in this order: Open TabVault in a full
+  page, Open TabVault in the side panel, Quick note for this site, Focus
+  this window. So every place stays one right-click away, whatever the click
+  does.
+- **Turning off** "Show notes count on the icon" in Settings
+  turns all of this off: the click is exactly what it was before.
 
 - **Quick note is now Alt+N** (N for note). 1.8.0 asked Chrome for
   Alt+Shift+N, but Chrome on Windows and Linux keeps that key for its own
