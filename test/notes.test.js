@@ -542,7 +542,7 @@ test("actionClickPlan (1.9): popup mode; a click that reaches the worker before 
   assert.deepEqual(plan(webTab("https://other.com/"), { settings: { actionOpens: "popup" } }), { do: "open", where: "popup", host: "" });
   assert.deepEqual(plan(webTab("https://github.com/x"), { settings: { actionOpens: "popup" } }), { do: "box", where: "popup", host: "github.com" }, "a noted site still gets its notes");
   assert.deepEqual(plan(webTab("https://github.com/x", { status: "loading" }), { settings: { actionOpens: "popup" } }), { do: "notes", where: "popup", host: "github.com" });
-  assert.deepEqual(N.actionClickPlan({ tab: webTab("https://other.com/"), ctx: { settings: withDefaults({}), notes: [], focusOn: false }, ownPrefix: own }), { do: "open", where: "popup", host: "" }, "a fresh install");
+  assert.deepEqual(N.actionClickPlan({ tab: webTab("https://other.com/"), ctx: { settings: withDefaults({ actionVersion: 1 }), notes: [], focusOn: false }, ownPrefix: own }), { do: "open", where: "popup", host: "" }, "a fresh install");
 });
 
 test("popupSiteNotes (1.9): the front tab's site notes, newest first, for the top of the popup", () => {
@@ -556,4 +556,26 @@ test("popupSiteNotes (1.9): the front tab's site notes, newest first, for the to
   assert.equal(N.popupSiteNotes({ tab: webTab("chrome://settings/"), notes: list, show: true }), null);
   assert.equal(N.popupSiteNotes({ tab: null, notes: list, show: true }), null);
   assert.equal(N.popupSiteNotes({ tab: webTab("https://github.com/"), notes: list, show: true, focusOn: true }).host, "github.com", "Focus mode does not hide notes inside the popup");
+});
+
+// ---- the note requests (1.9 review) -----------------------------------------------------------------
+test("noteRequestForMe: a request is for one page only, and only while it is fresh", () => {
+  const now = 100000;
+  const show = (over = {}) => ({ at: now - 1000, kind: "show", target: "page", host: "", windowId: null, tabId: 7, ...over });
+  const page = (over = {}) => ({ layout: "page", tabId: 7, windowId: 2, search: "", ...over });
+  assert.equal(N.noteRequestForMe(show(), page(), now), true, "the page the worker chose (its tab)");
+  assert.equal(N.noteRequestForMe(show(), page({ tabId: 8 }), now), false, "another open full page is not asked");
+  assert.equal(N.noteRequestForMe(show({ tabId: null }), page({ tabId: 9, search: "?show=" + (now - 1000) }), now), true, "the new tab the worker opened for it");
+  assert.equal(N.noteRequestForMe(show({ tabId: null }), page({ tabId: 9 }), now), false, "a page without the link is not asked");
+  assert.equal(N.noteRequestForMe(show(), page({ layout: "panel" }), now), false);
+  assert.equal(N.noteRequestForMe(show(), page({ layout: "popup" }), now), false);
+  assert.equal(N.noteRequestForMe(show({ target: "panel", windowId: 2, tabId: null }), page({ layout: "panel", tabId: null }), now), true);
+  assert.equal(N.noteRequestForMe(show({ target: "panel", windowId: 3, tabId: null }), page({ layout: "panel", tabId: null }), now), false, "another window's panel");
+  assert.equal(N.noteRequestForMe(show({ at: now - 16000 }), page(), now), false, "older than 15 s");
+  assert.equal(N.noteRequestForMe({ ...show(), kind: "write", target: "page", tabId: null }, page({ search: "?note=" + (now - 1000) }), now), true);
+  assert.equal(N.noteRequestForMe({ ...show(), kind: "write", target: "page", tabId: null }, page(), now), false);
+  assert.equal(N.noteRequestForMe({ ...show(), kind: "write", target: "own", tabId: 7 }, page(), now), true);
+  assert.equal(N.noteRequestForMe({ ...show(), kind: "write", target: "own", tabId: 7 }, page({ tabId: 8 }), now), false);
+  assert.equal(N.noteRequestForMe(null, page(), now), false);
+  assert.equal(N.noteRequestForMe({ kind: "show" }, page(), now), false, "no time");
 });

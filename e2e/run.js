@@ -14,7 +14,7 @@ const BASE = `http://localhost:${PORT}/test-pages`;
 // extensions), so no window appears on the screen; the same switch as tools/screenshots.js.
 const HEADLESS = process.env.TABVAULT_HEADLESS === "1";
 
-const ORDER = ["A", "B", "C", "D", "E", "F", "G", "H", "I-a", "I-b", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "TA", "TC", "TD", "TE", "TF", "TG", "NA", "NB", "NC", "ND", "NE", "NF", "NG", "NH", "NI", "NJ", "PA", "PB", "SA", "TB"];
+const ORDER = ["A", "B", "C", "D", "E", "F", "G", "H", "I-a", "I-b", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "TA", "TC", "TD", "TE", "TF", "TG", "NA", "NB", "NC", "ND", "NE", "NF", "NG", "NH", "NI", "NJ", "NK", "PA", "PB", "SA", "TB"];
 // --only W,X (or TABVAULT_E2E_ONLY=W,X) runs just those scenarios. The shared fixtures and the
 // steps between scenarios still run, so a scenario alone sees the same setup as in the full run.
 const onlyArg = process.argv.indexOf("--only");
@@ -4126,6 +4126,61 @@ async function main() {
     }
 
     // ---------------------------------------------------------------
+    // NK. A note request is for one page and is acted on once (1.9 review). Page mode, two full
+    // pages open; a click on a noted site that cannot take the box (a loading tab) opens the Notes
+    // section in the one page the worker brings forward, never the other; the request is gone at
+    // once; Tabs chosen there and a reload within 15 s stay on Tabs.
+    // ---------------------------------------------------------------
+    if (want("NK")) {
+      let second = null;
+      let winId = null;
+      let step = "start";
+      try {
+        await resetUi();
+        await clearNotes();
+        await appPage.evaluate(() => window.TabVaultApp.saveSettings({ actionOpens: "page", notesBadge: true }));
+        const tabs = await makeWindow([`${BASE}/one.html?nk=1`]);
+        winId = tabs[0].windowId;
+        const host = new URL(BASE).hostname;
+        assert((await addNote({ text: "nk note", scope: "site", host })).ok, "noteAdd");
+        second = await context.newPage();
+        attachPageListeners(second);
+        await second.goto(`${ownPrefix}app/index.html`);
+        await second.evaluate(() => window.TabVaultApp.ready);
+        await second.evaluate(() => window.TabVaultApp.setSection("tabs"));
+        await appPage.evaluate(() => window.TabVaultApp.setSection("tabs"));
+        step = "the click asks one page";
+        const r = await ev(async (t) => { await self.loadClickCtx(); return self.onActionClick(t); }, { ...tabs[0], status: "loading" });
+        assert(r && r.did === "notes-page", `click: ${JSON.stringify(r)}`);
+        const chosenId = await ev(() => chrome.tabs.query({ url: chrome.runtime.getURL("app/index.html") + "*" }).then((ts) => (ts.find((t) => t.active) || {}).id));
+        const appId = await appPage.evaluate(() => chrome.tabs.getCurrent().then((x) => x.id));
+        const [chosen, other] = chosenId === appId ? [appPage, second] : [second, appPage];
+        await waitFor(() => chosen.evaluate(() => window.TabVaultApp.getSection() === "notes"), { timeout: 5000 });
+        await waitFor(async () => !(await ev(() => chrome.storage.session.get("noteRequest").then((x) => x.noteRequest || null))), { timeout: 5000 });
+        await new Promise((res) => setTimeout(res, 500));
+        const otherSection = await other.evaluate(() => window.TabVaultApp.getSection());
+        assert(otherSection === "tabs", `the other open page moved to ${otherSection}`);
+        step = "Tabs, then a reload within 15 s";
+        await chosen.evaluate(() => window.TabVaultApp.setSection("tabs"));
+        await chosen.reload();
+        await chosen.waitForSelector("#toolbar");
+        await chosen.evaluate(() => window.TabVaultApp.ready);
+        await new Promise((res) => setTimeout(res, 800));
+        const afterReload = await chosen.evaluate(() => ({ s: window.TabVaultApp.getSection(), stored: localStorage.getItem("tabvault.section.page") }));
+        assert(afterReload.s === "tabs" && afterReload.stored === "tabs", `after the reload: ${JSON.stringify(afterReload)}`);
+        record("NK", "PASS", `the click on a loading noted tab (did ${r.did}) opened Notes in the page the worker brought forward only (the other open page stayed on ${otherSection}); the request was removed at once; Tabs chosen there and a reload within 15 s stayed on ${afterReload.s}.`);
+      } catch (e) {
+        record("NK", "FAIL", `${step}: ${e.message}`);
+      } finally {
+        if (second) await second.close().catch(() => {});
+        await clearNotes().catch(() => {});
+        if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    // ---------------------------------------------------------------
     // 1.9 scenarios: the popup (PA), the three click modes and the offer (PB), the sections (SA).
     // Playwright cannot click the toolbar button, so the popup is its own page
     // (app/index.html?popup=1) opened as a background tab of a fixture window: its window is that
@@ -4205,8 +4260,16 @@ async function main() {
         await closedSoon(popup);
         facts.push("Esc closed it");
 
-        step = "ticks and the action bar: group, move to a new window, close";
+        step = "the popup leaves d (duplicates) and Shift+S (save and close) to the full page";
         popup = await openPopupIn(winId);
+        await popup.keyboard.press("ArrowDown");
+        await popup.keyboard.press("d");
+        await popup.keyboard.press("Shift+S");
+        await new Promise((res) => setTimeout(res, 400));
+        assert(await popup.$eval("#dialog-backdrop", (n) => n.hidden), "a key opened a full-page-only dialog in the popup");
+        facts.push("d and Shift+S did nothing in the popup");
+
+        step = "ticks and the action bar: group, move to a new window, close";
         const tick = (id) => popup.click(`#grid .tab[data-tab="${id}"] input[type=checkbox]`);
         await tick(tabs[0].id);
         await tick(tabs[2].id);
@@ -4216,15 +4279,21 @@ async function main() {
         await popup.click("#sel-group");
         await waitFor(async () => { const ts = await tabsOf(winId); const a = ts.find((t) => t.id === tabs[0].id), c = ts.find((t) => t.id === tabs[2].id); return a.groupId !== -1 && a.groupId === c.groupId; }, { timeout: 5000 });
         await popup.click("#move-btn");
-        await popup.click('#move-menu button[data-target="new"]');
+        // A real popup dies the moment the new window takes the focus: this one closes itself the
+        // moment the new window exists, and every ticked tab must still end up in the new window.
+        await popup.evaluate(() => chrome.windows.onCreated.addListener(() => window.close()));
+        await popup.click('#move-menu button[data-target="new"]', { noWaitAfter: true }).catch(() => {});
+        await closedSoon(popup);
         const moved = await waitFor(async () => { const all = await ev(() => chrome.tabs.query({})); const a = all.find((t) => t.id === tabs[0].id), c = all.find((t) => t.id === tabs[2].id); return a && c && a.windowId !== winId && a.windowId === c.windowId ? a.windowId : null; }, { timeout: 8000 });
-        assert(!popup.isClosed(), "the popup closed before it had moved every tab");
-        await waitFor(() => popup.evaluate(() => document.querySelectorAll("#grid .tab input:checked").length === 2), { timeout: 5000 });
+        popup = await openPopupIn(moved);
+        await popup.click(`#grid .tab[data-tab="${tabs[0].id}"] input[type=checkbox]`);
+        await popup.click(`#grid .tab[data-tab="${tabs[2].id}"] input[type=checkbox]`);
+        await popup.waitForSelector("#selbar:not([hidden])");
         await popup.click("#sel-close");
         await waitFor(async () => { const all = await ev(() => chrome.tabs.query({})); return !all.some((t) => t.id === tabs[0].id || t.id === tabs[2].id); }, { timeout: 5000 });
         await popup.keyboard.press("Escape").catch(() => {});
         await closedSoon(popup).catch(() => {});
-        facts.push(`the bar showed ${bar.join(", ")}; Group grouped both, Move to New window moved both to window ${moved} with the popup still open, Close closed them (Discard is the page's own button; not pressed: chrome.tabs.discard crashes this Chromium, e2e README)`);
+        facts.push(`the bar showed ${bar.join(", ")}; Group grouped both, Move to New window moved both to window ${moved} though the popup was closed the instant it was clicked, Close (from a popup of that window) closed them (Discard is the page's own button; not pressed: chrome.tabs.discard crashes this Chromium, e2e README)`);
 
         step = "a noted site: its notes on top, and the field adds one";
         const hostNow = new URL(BASE).hostname;
@@ -4318,8 +4387,10 @@ async function main() {
         await setActionOpens("popup");
         const win = await anyNormalWindowId();
         const front = await activeIn(win);
-        const click = await ev(async (t) => { await self.loadClickCtx(); return self.onActionClick(t); }, { ...front, url: "https://example.org/", status: "complete" });
-        assert(click && click.ok && (click.did === "popup" || click.did === "page"), `click: ${JSON.stringify(click)}`);
+        // As right after a browser start: no popup set yet, and a worker the click has just woken.
+        const click = await ev(async (t) => { await chrome.action.setPopup({ popup: "" }); self.coldClickCtx(); return self.onActionClick(t); }, { ...front, url: "https://example.org/", status: "complete" });
+        assert(click && click.ok && click.did === "popup", `click: ${JSON.stringify(click)}`);
+        assert((await actionState()).popup.endsWith("app/index.html?popup=1"), "the popup is not set after that click");
         facts.push(`a click the worker got in popup mode (popup not set yet): ${click.did}${click.why ? ` (${click.why})` : ""}`);
         await appPage.bringToFront();
 
@@ -4361,7 +4432,7 @@ async function main() {
         facts.push(`for a side panel user the line read "${keepLabel}" and kept the panel`);
 
         step = "a fresh install opens the popup and is offered nothing";
-        await ev(async () => { await chrome.storage.local.set({ settings: {} }); await self.migrateSettings(); });
+        await ev(async () => { await chrome.storage.local.set({ settings: {} }); await self.migrateSettings("install"); });
         const fresh = await ev(() => chrome.storage.local.get("settings").then((r) => r.settings));
         assert(fresh.actionVersion === 1 && !("actionOpens" in fresh) && !("popupOffer" in fresh), `fresh: ${JSON.stringify(fresh)}`);
         await ev(() => self.applyActionBehavior().then(() => true));
@@ -4418,9 +4489,6 @@ async function main() {
         facts.push("from Recently closed Alt+K opened the palette and the menu's Settings its dialog; from Notes Snapshots opened in one click");
 
         step = "the section is remembered by the page";
-        // A fresh noteRequest (NJ's "show", under 15 s old) is acted on again by a page that reloads:
-        // the 1.8 request rule, not the section memory. Cleared so the reload tests the memory alone.
-        await ev(() => chrome.storage.session.remove("noteRequest"));
         await appPage.evaluate(() => window.TabVaultApp.setSection("recent"));
         const storedBefore = await appPage.evaluate(() => ({ stored: localStorage.getItem("tabvault.section.page"), url: location.href }));
         await appPage.reload();

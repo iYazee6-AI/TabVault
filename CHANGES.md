@@ -37,7 +37,11 @@ TabVault page is split into three sections: Tabs, Notes and Recently closed.
 - **Recently closed, in full.** The section lists every closed tab TabVault
   remembers (the last 200), with Reopen, Reopen all for a closed window, and
   Clear. If remembering is off in Settings, it says so and offers **Turn
-  on**. Closed tabs of a private (incognito) window are no longer recorded.
+  on**.
+- **Private windows: a change you should know.** Tabs you close in a private
+  (incognito) window are no longer kept in Recently closed. Private tabs
+  that earlier versions kept are still in the list until newer ones push
+  them out or you press Clear (TabVault cannot tell them apart).
 - Everything else is where it was: Find duplicates, Snapshots and the ⋯ menu
   (Export, Import, Settings and the rest), and the command palette (Alt+K).
 - **Good to know.** The popup is for quick work. Things that open a dialog

@@ -4,7 +4,7 @@
   "version": "1.9.0",
   "minimum_chrome_version": "123",
   "homepage_url": "https://github.com/iYazee6-AI/TabVault",
-  "description": "Every window and tab in one page or the side panel. Search, group, dedupe, unload idle tabs, reopen closed tabs, keep snapshots.",
+  "description": "Every window and tab in a popup, a page or the side panel. Search, group, dedupe, unload idle tabs, reopen closed tabs, snapshots.",
   "permissions": ["tabs", "tabGroups", "storage", "unlimitedStorage", "alarms", "sidePanel", "contextMenus", "scripting", "activeTab"],
   "optional_permissions": ["bookmarks", "notifications"],
   "optional_host_permissions": ["<all_urls>"],

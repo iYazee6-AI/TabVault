@@ -24,7 +24,9 @@ TabVault stores, on your device only:
   your browser's local extension storage, at most the last 200, cleared with
   the **Clear** button, and not recorded at all when you turn off **Remember
   recently closed tabs** in Settings. Since 1.9 a tab of a private
-  (incognito) window is never recorded here.
+  (incognito) window is never recorded here. Tabs of a private window that
+  versions 1.2 to 1.8.1 recorded carry no mark that says so, so they stay in
+  the list until they are pushed out by newer ones or you press **Clear**.
 - **Shelves** — for each shelf you create: its name, and for every tab you
   or one of your idle rules saved to it, the tab's title, URL, favicon
   address, the name and colour of its tab group, the time it was saved and
@@ -36,7 +38,8 @@ TabVault stores, on your device only:
   icon badge counts, whether the icon shows a site's notes count, what the
   toolbar button opens (the popup, the full page or the side panel) and,
   for an install from before 1.9, whether you have answered the one line
-  that offers the popup, the idle-tab setting (on or off, the idle time, whether
+  that offers the popup, and a version number (actionVersion) that says
+  this choice has been set up once, the idle-tab setting (on or off, the idle time, whether
   pinned tabs are spared) and your idle rules (for each: the site pattern you
   typed, the idle time, the action — unload, shelve to a named shelf, or
   never — whether it is on, and whether its dry run was shown).

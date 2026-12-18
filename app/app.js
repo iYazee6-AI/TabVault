@@ -724,12 +724,10 @@
     if (incognitoFlags.size > 1) { toast("Cannot move incognito and normal tabs together"); return false; }
     const sourceIncognito = [...incognitoFlags][0] || false;
     if (windowId === "new") {
-      // The popup makes the window in the background, so it is still open to move the rest, then
-      // brings it to the front (which closes the popup).
-      const popup = state.layout === "popup";
-      const w = await chrome.windows.create({ tabId: ids[0], incognito: sourceIncognito, ...(popup ? { focused: false } : {}) });
-      if (ids.length > 1) await chrome.tabs.move(ids.slice(1), { windowId: w.id, index: -1 });
-      if (popup) await chrome.windows.update(w.id, { focused: true }).catch(() => {});
+      // One message (review, 1.9): the worker makes the window, moves every tab, then focuses it,
+      // so a popup closed by the new window's focus cannot cut the move in half.
+      const r = await chrome.runtime.sendMessage({ type: "moveToNewWindow", tabIds: ids, incognito: sourceIncognito });
+      if (!r || !r.ok) throw new Error((r && r.error) || "no answer");
       return true;
     }
     const targetWindow = state.session.windows.find((w) => w.id === Number(windowId));
@@ -953,6 +951,8 @@
     const inField = e.target.matches("input, select, textarea");
     if (inField && s.action !== "escape") return; // typing, including "/" in the search field
     if ((s.action === "open" || s.action === "toggle") && e.target.closest("button")) return; // let the focused button take Enter/Space
+    // The popup leaves duplicates and save and close to the full page (their buttons are hidden there).
+    if (state.layout === "popup" && (s.action === "dupes" || s.action === "saveClose")) return;
     e.preventDefault();
     ACTIONS[s.action](e);
   });

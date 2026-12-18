@@ -259,30 +259,19 @@
 
   // ---- requests from the worker ------------------------------------------------------------------
   // The shortcut on a page that cannot take the box, the box's "Open all notes", and the shortcut
-  // pressed on this page: the worker writes what it wants into storage.session; the page it is
-  // meant for acts once, while the request is fresh.
+  // pressed on this page: the worker writes what it wants into storage.session for ONE page
+  // (lib/notes.js noteRequestForMe); that page acts once, while the request is fresh, and tells
+  // the worker, which removes it (1.9 review), so a reload, another open page or the panel never
+  // acts on it again.
   async function onRequest(req) {
     if (!req || typeof req.at !== "number" || st.handled.has(req.at) || Date.now() - req.at > REQUEST_FRESH_MS) return;
-    const layout = App.getLayout();
-    if (req.kind === "show") {
-      // target "panel" (1.8.1): the side panel of that window; anything else: the full page.
-      const forMe = req.target === "panel" ? layout === "panel" && req.windowId === App.getCurrentWindowId() : layout === "page";
-      if (!forMe) return;
-      st.handled.add(req.at);
-      showNotes(typeof req.host === "string" ? req.host : "");
-      return;
-    }
-    if (req.kind !== "write") return;
-    let mine = false;
-    if (req.target === "panel") mine = layout === "panel" && req.windowId === App.getCurrentWindowId();
-    else if (req.target === "page") mine = new URLSearchParams(location.search).get("note") === String(req.at);
-    else if (req.target === "own") {
-      const own = await chrome.tabs.getCurrent().catch(() => null);
-      mine = Boolean(own) && own.id === req.tabId;
-    }
-    if (!mine || st.handled.has(req.at)) return;
+    const own = App.getLayout() === "page" ? await chrome.tabs.getCurrent().catch(() => null) : null;
+    const me = { layout: App.getLayout(), tabId: own ? own.id : null, windowId: App.getCurrentWindowId(), search: location.search };
+    if (!TV.noteRequestForMe(req, me) || st.handled.has(req.at)) return;
     st.handled.add(req.at);
-    openDialog("note", { host: req.host, title: req.title });
+    send({ type: "noteRequestDone", at: req.at });
+    if (req.kind === "show") showNotes(typeof req.host === "string" ? req.host : "");
+    else openDialog("note", { host: req.host, title: req.title });
   }
 
   App.getNotes = () => st.notes.slice();
