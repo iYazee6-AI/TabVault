@@ -14,7 +14,7 @@ const BASE = `http://localhost:${PORT}/test-pages`;
 // extensions), so no window appears on the screen; the same switch as tools/screenshots.js.
 const HEADLESS = process.env.TABVAULT_HEADLESS === "1";
 
-const ORDER = ["A", "B", "C", "D", "E", "F", "G", "H", "I-a", "I-b", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "TA", "TC", "TD", "TE", "TF", "TG", "NA", "NB", "NC", "ND", "NE", "NF", "NG", "NH", "NI", "NJ", "NK", "PA", "PB", "SA", "TB"];
+const ORDER = ["A", "B", "C", "D", "E", "F", "G", "H", "I-a", "I-b", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "TA", "TC", "TD", "TE", "TF", "TG", "NA", "NB", "NC", "ND", "NE", "NF", "NG", "NH", "NI", "NJ", "NK", "PA", "PC", "PB", "SA", "TB"];
 // --only W,X (or TABVAULT_E2E_ONLY=W,X) runs just those scenarios. The shared fixtures and the
 // steps between scenarios still run, so a scenario alone sees the same setup as in the full run.
 const onlyArg = process.argv.indexOf("--only");
@@ -4168,7 +4168,24 @@ async function main() {
         await new Promise((res) => setTimeout(res, 800));
         const afterReload = await chosen.evaluate(() => ({ s: window.TabVaultApp.getSection(), stored: localStorage.getItem("tabvault.section.page") }));
         assert(afterReload.s === "tabs" && afterReload.stored === "tabs", `after the reload: ${JSON.stringify(afterReload)}`);
-        record("NK", "PASS", `the click on a loading noted tab (did ${r.did}) opened Notes in the page the worker brought forward only (the other open page stayed on ${otherSection}); the request was removed at once; Tabs chosen there and a reload within 15 s stayed on ${afterReload.s}.`);
+        step = "a done message removes only the request it names, never one written in the same moment";
+        const race = await ev(async () => {
+          const out = [];
+          for (let i = 0; i < 10; i++) {
+            const first = self.notesShowRequest({ target: "panel", windowId: 1 });
+            await first.stored;
+            const done = self.noteRequestDone(first.req.at + 0);
+            const second = self.notesShowRequest({ target: "page", host: "", tabId: 424242 });
+            await Promise.all([done, second.stored]);
+            const left = (await chrome.storage.session.get("noteRequest")).noteRequest || null;
+            out.push(Boolean(left && left.at === second.req.at));
+            await chrome.storage.session.remove("noteRequest");
+            await new Promise((res) => setTimeout(res, 3));
+          }
+          return out;
+        });
+        assert(race.every(Boolean), `the second request was removed by the first one's done: ${JSON.stringify(race)}`);
+        record("NK", "PASS", `a done message beside a second request left the second in place 10 of 10 times; the click on a loading noted tab (did ${r.did}) opened Notes in the page the worker brought forward only (the other open page stayed on ${otherSection}); the request was removed at once; Tabs chosen there and a reload within 15 s stayed on ${afterReload.s}.`);
       } catch (e) {
         record("NK", "FAIL", `${step}: ${e.message}`);
       } finally {
@@ -4353,6 +4370,31 @@ async function main() {
         if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
         const extra = await ev(() => chrome.windows.getAll({ populate: true })).catch(() => []);
         for (const w of extra) if (w.tabs.some((t) => String(t.url).includes("?pa="))) await ev((id) => chrome.windows.remove(id), w.id).catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    // PC. Move to New window when a ticked tab closed meanwhile (1.9 review): the worker keeps the
+    // tabs that still exist and moves them all; the first is never left alone.
+    if (want("PC")) {
+      let winId = null;
+      try {
+        await resetUi();
+        const tabs = await makeWindow([`${BASE}/one.html?pc=a`, `${BASE}/two.html?pc=b`, `${BASE}/three.html?pc=c`, `${BASE}/one.html?pc=d`]);
+        winId = tabs[0].windowId;
+        await ev((id) => chrome.tabs.remove(id), tabs[1].id);
+        const r = await appPage.evaluate((ids) => chrome.runtime.sendMessage({ type: "moveToNewWindow", tabIds: ids, incognito: false }), [tabs[0].id, tabs[1].id, tabs[2].id]);
+        const all = await ev(() => chrome.tabs.query({}));
+        const a = all.find((t) => t.id === tabs[0].id), c = all.find((t) => t.id === tabs[2].id);
+        assert(r && r.ok && r.moved === 2, `reply: ${JSON.stringify(r)}`);
+        assert(a && c && a.windowId === c.windowId && a.windowId !== winId, `a in ${a && a.windowId}, c in ${c && c.windowId}, the old window ${winId}`);
+        await ev((id) => chrome.windows.remove(id), a.windowId).catch(() => {});
+        record("PC", "PASS", `three ticked tabs, the second closed before the move: the reply said ${r.moved} moved, and both live tabs are together in window ${a.windowId}.`);
+      } catch (e) {
+        record("PC", "FAIL", e.message);
+      } finally {
+        if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
         await appPage.bringToFront().catch(() => {});
         await resetUi().catch(() => {});
       }

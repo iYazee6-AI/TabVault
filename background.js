@@ -675,8 +675,12 @@ chrome.windows.onRemoved.addListener((windowId) => flushClosingWindow(windowId))
 // popup that closes the moment the new window takes the focus cannot cut the move in half. The
 // window is made unfocused, every tab is moved, then it comes to the front.
 async function moveToNewWindow({ tabIds, incognito } = {}) {
-  const ids = (Array.isArray(tabIds) ? tabIds : []).filter(Number.isInteger);
-  if (!ids.length) return { ok: false, error: "no tab chosen" };
+  const asked = (Array.isArray(tabIds) ? tabIds : []).filter(Number.isInteger);
+  // Only the tabs that still exist: one closed meanwhile would fail the whole move and leave the
+  // first tab alone in the new window (re-review, 1.9).
+  const live = await Promise.all(asked.map((id) => chrome.tabs.get(id).then(() => id, () => null)));
+  const ids = live.filter((id) => id !== null);
+  if (!ids.length) return { ok: false, error: asked.length ? "those tabs are closed" : "no tab chosen" };
   const w = await chrome.windows.create({ tabId: ids[0], incognito: incognito === true, focused: false });
   if (ids.length > 1) await chrome.tabs.move(ids.slice(1), { windowId: w.id, index: -1 });
   await chrome.windows.update(w.id, { focused: true }).catch(() => {});
@@ -1362,6 +1366,13 @@ tidyCheck().catch(() => {});
 // page: the site and the title come from chrome.tabs.
 const NOTE_FILE = "app/quick-note.js";
 const NOTE_REQUEST_KEY = "noteRequest";
+// Every write of a note request and every removal of one, in order (re-review, 1.9).
+let requestQueue = Promise.resolve();
+function requestWrite(fn) {
+  const run = requestQueue.then(fn);
+  requestQueue = run.catch(() => {});
+  return run;
+}
 let notesQueue = Promise.resolve();
 function notesWrite(fn) {
   const run = notesQueue.then(fn);
@@ -1392,7 +1403,7 @@ function noteRequest(target, t, tab) {
     tabId: tab && typeof tab.id === "number" ? tab.id : null,
   };
   self.lastNoteRequest = req; // the e2e harness: a page removes the stored copy once it acts
-  return { req, stored: chrome.storage.session.set({ [NOTE_REQUEST_KEY]: req }).catch(() => {}) };
+  return { req, stored: requestWrite(() => chrome.storage.session.set({ [NOTE_REQUEST_KEY]: req })).catch(() => {}) };
 }
 // The last fallback: the dashboard in a new tab with the box open. It needs no user gesture.
 async function openNotePage(t, tab, why) {
@@ -1512,15 +1523,20 @@ self.runQuickNote = runQuickNote;
 function notesShowRequest({ host = "", target = "page", windowId = null, tabId = null } = {}) {
   const req = { at: Date.now(), kind: "show", target, host: TV.cleanHost(host), windowId: typeof windowId === "number" ? windowId : null, tabId: typeof tabId === "number" ? tabId : null };
   self.lastNoteRequest = req;
-  return { req, stored: chrome.storage.session.set({ [NOTE_REQUEST_KEY]: req }).catch(() => {}) };
+  return { req, stored: requestWrite(() => chrome.storage.session.set({ [NOTE_REQUEST_KEY]: req })).catch(() => {}) };
 }
 // A page acted on a request: it is gone for every page (a reload, another page, the panel).
+// The read and the removal run inside the one request queue, so no request written in between is
+// read as this one and removed (re-review, 1.9).
 function noteRequestDone(at) {
-  return chrome.storage.session.get(NOTE_REQUEST_KEY).then((r) => {
+  return requestWrite(async () => {
+    const r = await chrome.storage.session.get(NOTE_REQUEST_KEY);
     const req = r[NOTE_REQUEST_KEY];
-    if (req && req.at === at) return chrome.storage.session.remove(NOTE_REQUEST_KEY);
+    if (req && req.at === at) await chrome.storage.session.remove(NOTE_REQUEST_KEY);
   }).catch(() => {});
 }
+self.notesShowRequest = notesShowRequest; // the e2e harness (NK's race)
+self.noteRequestDone = noteRequestDone;
 // The holder says its box never drew (1.8.1; app/quick-note.js, after 8 s): the key press, the
 // click or the menu item would otherwise end in nothing. Taken only from this extension's content
 // script in frame 0 of a normal tab (isNoteHolderSender) with the word of that tab's young grant
