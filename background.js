@@ -1391,6 +1391,7 @@ function noteRequest(target, t, tab) {
     windowId: tab && typeof tab.windowId === "number" ? tab.windowId : null,
     tabId: tab && typeof tab.id === "number" ? tab.id : null,
   };
+  self.lastNoteRequest = req; // the e2e harness: a page removes the stored copy once it acts
   return { req, stored: chrome.storage.session.set({ [NOTE_REQUEST_KEY]: req }).catch(() => {}) };
 }
 // The last fallback: the dashboard in a new tab with the box open. It needs no user gesture.
@@ -1510,6 +1511,7 @@ self.runQuickNote = runQuickNote;
 // tabId (review, 1.9): the one full page meant, so no other open page acts on it.
 function notesShowRequest({ host = "", target = "page", windowId = null, tabId = null } = {}) {
   const req = { at: Date.now(), kind: "show", target, host: TV.cleanHost(host), windowId: typeof windowId === "number" ? windowId : null, tabId: typeof tabId === "number" ? tabId : null };
+  self.lastNoteRequest = req;
   return { req, stored: chrome.storage.session.set({ [NOTE_REQUEST_KEY]: req }).catch(() => {}) };
 }
 // A page acted on a request: it is gone for every page (a reload, another page, the panel).

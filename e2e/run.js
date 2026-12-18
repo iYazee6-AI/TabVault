@@ -3205,7 +3205,7 @@ async function main() {
             const p = self.runQuickNote(t);
             const syncCalls = calls.slice(); // read before any await: the call must be synchronous
             const reply = await p;
-            const { noteRequest } = await chrome.storage.session.get("noteRequest");
+            const noteRequest = self.lastNoteRequest || null; // a page may already have consumed the stored one
             return { reply, syncCalls, stubbed: chrome.sidePanel.open !== real, request: noteRequest };
           } finally { chrome.sidePanel.open = real; }
         }, { t: tab, bad: Boolean(fail) });
@@ -3273,9 +3273,9 @@ async function main() {
         assert(own.mode === "own", `on the TabVault page: ${JSON.stringify(own)}`);
         await appPage.waitForSelector("#dialog #note-text", { timeout: 10000 });
         await resetUi();
-        const requestBefore = await ev(() => chrome.storage.session.get("noteRequest").then((r) => r.noteRequest.at));
+        const requestBefore = await ev(() => Promise.resolve(self.lastNoteRequest ? self.lastNoteRequest.at : null));
         const priv = await quickNote({ id: webTab.id, windowId: ownWindow, url: webTab.url, status: "complete", incognito: true, title: "private" });
-        const requestAfter = await ev(() => chrome.storage.session.get("noteRequest").then((r) => r.noteRequest.at));
+        const requestAfter = await ev(() => Promise.resolve(self.lastNoteRequest ? self.lastNoteRequest.at : null));
         assert(priv.mode === "none" && requestAfter === requestBefore && (await holderState(webTab.id)) === null, `incognito: ${JSON.stringify(priv)}`);
         record("ND", "PASS", `on chrome://version the command called sidePanel.open({windowId: ${ownWindow}}) synchronously (stub) and left a panel request with no site; the ?panel=1 page opened the box on All sites with focus in the text area and saved "${fromChrome.text}" (scope ${fromChrome.scope}); a Web Store address handed the panel its site: box scoped to ${scoped.host}, saved with title "${fromStore.title}"; sidePanel.open rejecting -> mode page ("${noPanel.reply.why}"), a dashboard tab ?note= with the box focused; executeScript rejecting -> mode page ("${refused.reply.why}"), box scoped to ${refusedHost}; on the TabVault page -> mode own, its dialog opened; an incognito tab -> mode none, no request, no box.`);
       } catch (e) {
@@ -3859,7 +3859,7 @@ async function main() {
           const p = self.onActionClick(t);
           const syncCalls = calls.slice(); // before any await: a call here was made inside the gesture
           const reply = await p;
-          const { noteRequest } = await chrome.storage.session.get("noteRequest");
+          const noteRequest = self.lastNoteRequest || null; // a page may already have consumed the stored one
           return { reply, syncCalls, calls: calls.slice(), stubbed: chrome.sidePanel.open !== real, request: noteRequest || null };
         } finally { chrome.sidePanel.open = real; }
       }, { t: tab, bad: Boolean(panelFails), coldNow: Boolean(cold) });
@@ -4096,10 +4096,10 @@ async function main() {
         const waiting = await holderState(siteTab.id);
         assert(waiting && waiting.opacity === "0" && waiting.pointer === "none" && (await boxState(sitePage)) === null, `the holder while the box does not draw: ${JSON.stringify(waiting)}`);
         await appPage.evaluate(() => { const l = document.getElementById("notes-list"); if (l) l.replaceChildren(); });
-        const requestBefore = await ev(() => chrome.storage.session.get("noteRequest").then((r) => (r.noteRequest ? r.noteRequest.at : 0)));
+        const requestBefore = await ev(() => Promise.resolve(self.lastNoteRequest ? self.lastNoteRequest.at : 0));
         step = "after 8 s: the holder goes and TabVault opens at the site's notes";
         const req = await waitFor(async () => {
-          const r = await ev(() => chrome.storage.session.get("noteRequest").then((x) => x.noteRequest || null));
+          const r = await ev(() => Promise.resolve(self.lastNoteRequest || null));
           return r && r.at > requestBefore && r.kind === "show" ? r : null;
         }, { timeout: 15000, interval: 250 });
         assert(req.target === "page" && req.host === "localhost", `request: ${JSON.stringify(req)}`);

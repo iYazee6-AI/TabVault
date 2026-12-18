@@ -50,7 +50,12 @@
   }
   async function saveSettings(patch) {
     state.settings = TV.withDefaults({ ...state.settings, ...patch });
-    await chrome.storage.local.set({ settings: state.settings });
+    // A store the 1.9 migration has not marked yet (the first seconds of an install, before
+    // onInstalled; an old store before its migration) gets no toolbar choice it did not make: the
+    // full page shown meanwhile is a stand-in, never written, so the migration still decides.
+    const toWrite = { ...state.settings };
+    if (!(state.settings.actionVersion >= TV.ACTION_VERSION) && !("actionOpens" in patch)) delete toWrite.actionOpens;
+    await chrome.storage.local.set({ settings: toWrite });
     applySettings();
     render();
     await updateBookmarksOn();
