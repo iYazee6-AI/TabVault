@@ -4185,6 +4185,9 @@ async function main() {
           return out;
         });
         assert(race.every(Boolean), `the second request was removed by the first one's done: ${JSON.stringify(race)}`);
+        const names = await ev(() => { const out = []; for (let i = 0; i < 50; i++) out.push(self.notesShowRequest({ target: "page" }).req.at); return out; });
+        assert(new Set(names).size === names.length, `requests made in the same instant share a name: ${names.length - new Set(names).size} repeats`);
+        await ev(() => chrome.storage.session.remove("noteRequest"));
         record("NK", "PASS", `a done message beside a second request left the second in place 10 of 10 times; the click on a loading noted tab (did ${r.did}) opened Notes in the page the worker brought forward only (the other open page stayed on ${otherSection}); the request was removed at once; Tabs chosen there and a reload within 15 s stayed on ${afterReload.s}.`);
       } catch (e) {
         record("NK", "FAIL", `${step}: ${e.message}`);

@@ -1368,6 +1368,12 @@ const NOTE_FILE = "app/quick-note.js";
 const NOTE_REQUEST_KEY = "noteRequest";
 // Every write of a note request and every removal of one, in order (re-review, 1.9).
 let requestQueue = Promise.resolve();
+// A request's time is also its name, so two made in the same millisecond never share one.
+let lastRequestAt = 0;
+function nextRequestAt() {
+  lastRequestAt = Math.max(Date.now(), lastRequestAt + 1);
+  return lastRequestAt;
+}
 function requestWrite(fn) {
   const run = requestQueue.then(fn);
   requestQueue = run.catch(() => {});
@@ -1397,7 +1403,7 @@ function notesChange(change) {
 // the Notes section (kind "show"). A page acts on a request once, and only while it is fresh.
 function noteRequest(target, t, tab) {
   const req = {
-    at: Date.now(), kind: "write", target, host: t.host,
+    at: nextRequestAt(), kind: "write", target, host: t.host,
     title: t.host && tab && typeof tab.title === "string" ? TV.cutText(tab.title, TV.TITLE_MAX) : "",
     windowId: tab && typeof tab.windowId === "number" ? tab.windowId : null,
     tabId: tab && typeof tab.id === "number" ? tab.id : null,
@@ -1521,7 +1527,7 @@ self.runQuickNote = runQuickNote;
 // which the caller opens inside the click's gesture right after this synchronous call.
 // tabId (review, 1.9): the one full page meant, so no other open page acts on it.
 function notesShowRequest({ host = "", target = "page", windowId = null, tabId = null } = {}) {
-  const req = { at: Date.now(), kind: "show", target, host: TV.cleanHost(host), windowId: typeof windowId === "number" ? windowId : null, tabId: typeof tabId === "number" ? tabId : null };
+  const req = { at: nextRequestAt(), kind: "show", target, host: TV.cleanHost(host), windowId: typeof windowId === "number" ? windowId : null, tabId: typeof tabId === "number" ? tabId : null };
   self.lastNoteRequest = req;
   return { req, stored: requestWrite(() => chrome.storage.session.set({ [NOTE_REQUEST_KEY]: req })).catch(() => {}) };
 }
