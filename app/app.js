@@ -29,8 +29,11 @@
     shelvesOpen: false,
     openShelves: new Set(),
     confirmDeleteShelf: null,
-    // "panel" when loaded as the side panel (?panel=1), else "page".
-    layout: new URLSearchParams(location.search).get("panel") === "1" ? "panel" : "page",
+    // "panel" when loaded as the side panel (?panel=1), "popup" as the toolbar button's popup
+    // (?popup=1, 1.9: lib/settings.js POPUP_PATH), else "page".
+    layout: new URLSearchParams(location.search).get("panel") === "1" ? "panel" : new URLSearchParams(location.search).get("popup") === "1" ? "popup" : "page",
+    // 1.9: the section shown (lib/sections.js): a deep link, else the one this place remembers.
+    section: "tabs",
     panelSeen: new Set(),
     // Focus mode (1.4): the worker's state from storage.session, shown in #focus-bar.
     focus: TV.FOCUS_OFF,
@@ -47,7 +50,12 @@
   }
   async function saveSettings(patch) {
     state.settings = TV.withDefaults({ ...state.settings, ...patch });
-    await chrome.storage.local.set({ settings: state.settings });
+    // A store the 1.9 migration has not marked yet (the first seconds of an install, before
+    // onInstalled; an old store before its migration) gets no toolbar choice it did not make: the
+    // full page shown meanwhile is a stand-in, never written, so the migration still decides.
+    const toWrite = { ...state.settings };
+    if (!(state.settings.actionVersion >= TV.ACTION_VERSION) && !("actionOpens" in patch)) delete toWrite.actionOpens;
+    await chrome.storage.local.set({ settings: toWrite });
     applySettings();
     render();
     await updateBookmarksOn();
@@ -64,6 +72,91 @@
     root.dataset.showUrls = String(Boolean(state.settings.showUrls));
     root.dataset.density = state.settings.density;
     root.dataset.layout = state.layout;
+    root.dataset.section = state.section;
+    renderOffer();
+  }
+  // The side panel and the popup show their own window first and the others collapsed.
+  const compact = () => state.layout === "panel" || state.layout === "popup";
+
+  // ---- sections (1.9) ------------------------------------------------------------
+  // Tabs, Notes, Recently closed: one shown at a time (CSS on :root[data-section]). Each place
+  // (page, side panel, popup) remembers its own last section in localStorage.
+  function readStoredSection() {
+    try { return localStorage.getItem(TV.sectionStoreKey(state.layout)) || ""; } catch { return ""; }
+  }
+  function setSection(id, { focus = false } = {}) {
+    state.section = TV.cleanSection(id);
+    document.documentElement.dataset.section = state.section;
+    try { localStorage.setItem(TV.sectionStoreKey(state.layout), state.section); } catch { /* storage unavailable: the section is still shown, only not remembered */ }
+    closeMenus();
+    $("search").placeholder = { tabs: "Search tabs", notes: "Search notes", recent: "Search recently closed tabs" }[state.section];
+    $("search").setAttribute("aria-label", $("search").placeholder);
+    for (const b of document.querySelectorAll("#sections .sec")) {
+      const on = b.dataset.section === state.section;
+      b.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+      if (on && focus) b.focus();
+    }
+    renderRecent();
+    if (window.TabVaultApp && window.TabVaultApp.renderNotes) window.TabVaultApp.renderNotes();
+    renderSectionCounts();
+  }
+  function renderSectionCounts() {
+    const q = state.query.trim();
+    const tabs = TV.countTabs(state.session);
+    $("sec-tabs-count").textContent = TV.sectionCount(tabs, q ? TV.filterSession(state.session, state.query).count : null);
+    const notes = window.TabVaultApp && window.TabVaultApp.getNotes ? window.TabVaultApp.getNotes() : [];
+    $("sec-notes-count").textContent = TV.sectionCount(notes.length, q ? TV.filterNotes(notes, q).length : null);
+    $("sec-recent-count").textContent = TV.sectionCount(state.recent.length, q ? TV.filterRecent(state.recent, q).length : null);
+  }
+  function wireSections() {
+    const nav = $("sections");
+    nav.addEventListener("click", (e) => {
+      const b = e.target.closest(".sec");
+      if (b) setSection(b.dataset.section);
+    });
+    // Inside the switcher the arrows move between the three, as in any tab list.
+    nav.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setSection(TV.nextSection(state.section, e.key === "ArrowRight" ? 1 : -1), { focus: true });
+    });
+  }
+
+  // ---- the popup offer (1.9) ------------------------------------------------------------
+  // An install from before 1.9 keeps its click (lib/settings.js migrateActionOpens) and sees one
+  // line, here and in the side panel and the popup, until it answers: switch to the popup, or keep.
+  function renderOffer() {
+    const bar = $("offer");
+    if (!bar) return;
+    const show = TV.popupOfferShown(state.settings);
+    bar.hidden = !show;
+    if (show) $("offer-keep").textContent = state.settings.actionOpens === "panel" ? "Keep the side panel" : "Keep the full page";
+  }
+  async function answerOffer(usePopup) {
+    try {
+      await saveSettings(usePopup ? { actionOpens: "popup", popupOffer: "done" } : { popupOffer: "done" });
+      toast(usePopup ? "Done: the button opens the popup. Settings, Toolbar button opens, changes it back" : "Kept. The popup is in Settings, Toolbar button opens, when you want it");
+    } catch (e) {
+      toast(`Could not save: ${e.message || e}`);
+    }
+  }
+
+  // ---- switching to a tab ---------------------------------------------------------------
+  // The page and the panel stay open; the popup closes once the tab is in front (a popup cannot
+  // outlive the blur anyway, and nothing is left for it to do).
+  async function switchTo(tabId, windowId) {
+    try {
+      await focusTab(tabId, windowId);
+    } catch (e) {
+      toast(`Could not switch: ${e.message || e}`);
+      return;
+    }
+    if (state.layout === "popup") window.close();
+  }
+  function openFullPage() {
+    chrome.runtime.sendMessage({ type: "openPage" }).then(() => { if (state.layout === "popup") window.close(); }, (e) => toast(`Could not open TabVault: ${e.message || e}`));
   }
 
   async function readSession() {
@@ -79,12 +172,12 @@
     const [session, own, panelWindow] = await Promise.all([
       readSession(),
       chrome.tabs.getCurrent().catch(() => null),
-      state.layout === "panel" ? chrome.windows.getCurrent().catch(() => null) : null,
+      compact() ? chrome.windows.getCurrent().catch(() => null) : null,
     ]);
     state.session = session;
     state.currentWindowId = own ? own.windowId : panelWindow ? panelWindow.id : null;
-    if (state.layout === "panel") {
-      // The panel opens on its own window; every other window starts collapsed (once, so a
+    if (compact()) {
+      // The panel (and the popup) opens on its own window; every other window starts collapsed (once, so a
       // window the user expands stays expanded).
       for (const w of session.windows) {
         if (state.panelSeen.has(w.id)) continue;
@@ -97,6 +190,7 @@
     for (const id of state.failedFavicons.keys()) if (!live.has(id)) state.failedFavicons.delete(id);
     if (state.cursor !== null && !live.has(state.cursor)) state.cursor = null;
     render();
+    if (window.TabVaultApp && window.TabVaultApp.renderSiteNotes) window.TabVaultApp.renderSiteNotes();
   }
   function scheduleRefresh() { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh().catch(console.error), 100); }
 
@@ -155,7 +249,7 @@
     row.addEventListener("click", (e) => {
       if (e.ctrlKey || e.metaKey) { toggleSelect(t.id, false, w); return; }
       if (e.shiftKey) { toggleSelect(t.id, true, w); return; }
-      focusTab(t.id, w.id);
+      switchTo(t.id, w.id);
     });
     row.addEventListener("dragstart", (e) => {
       const ids = state.selected.has(t.id) ? [...state.selected] : [t.id];
@@ -277,7 +371,7 @@
   function windowColumn(w) {
     const dropTarget = w.type === "normal";
     // A search in the panel looks inside collapsed windows too.
-    const collapsed = state.collapsedWindows.has(w.id) && !(state.layout === "panel" && state.query.trim());
+    const collapsed = state.collapsedWindows.has(w.id) && !(compact() && state.query.trim());
     const current = w.id === state.currentWindowId;
     const col = el("section", {
       class: `window${w.incognito ? " incognito" : ""}${collapsed ? " collapsed" : ""}${dropTarget ? "" : " nodrop"}${current ? " current" : ""}`,
@@ -341,7 +435,7 @@
     grid.replaceChildren();
     if (filtered.windows.length === 0) grid.append(emptyState());
     else {
-      const wins = state.layout === "panel"
+      const wins = compact()
         ? filtered.windows.slice().sort((a, b) => Number(b.id === state.currentWindowId) - Number(a.id === state.currentWindowId))
         : filtered.windows;
       for (const w of wins) grid.append(windowColumn(w));
@@ -355,11 +449,13 @@
       selected: state.selected.size,
     });
     renderSelbar();
+    renderSectionCounts();
     // The search also filters the Notes section (app/notes.js); it is redrawn only when the
     // query changed, so a tab event never rebuilds it under the user's hands.
     if (state.query !== notesQuery) {
       notesQuery = state.query;
       if (window.TabVaultApp && window.TabVaultApp.renderNotes) window.TabVaultApp.renderNotes();
+      renderRecent();
     }
   }
   let notesQuery = "";
@@ -416,16 +512,20 @@
   }
   async function reopenEntries(entries, newWindow) {
     const urls = entries.map((e) => e.url);
+    let last = null;
     try {
       if (newWindow) await chrome.windows.create({ url: urls, focused: false });
       else {
         for (const url of urls) {
           const props = { url, active: state.layout === "panel" };
           if (state.currentWindowId !== null) props.windowId = state.currentWindowId;
-          await chrome.tabs.create(props);
+          last = await chrome.tabs.create(props);
         }
       }
       await chrome.runtime.sendMessage({ type: "recentRemove", ids: entries.map((e) => e.id) });
+      // The popup made the tab in the background (a tab in front would close the popup before the
+      // entry is forgotten); now it comes to the front and the popup closes.
+      if (state.layout === "popup" && last) { await chrome.tabs.update(last.id, { active: true }).catch(() => {}); window.close(); return; }
       toast(newWindow ? `Reopened ${urls.length} tab${urls.length === 1 ? "" : "s"} in a new window` : "Reopened");
     } catch (err) {
       toast(`Could not reopen: ${err.message || err}`);
@@ -444,14 +544,22 @@
       el("button", { type: "button", class: "reopen", title: "Reopen in this window", onclick: () => reopenEntries([e], false) }, "Reopen"));
   }
   function renderRecent() {
-    const list = state.recent;
-    const open = state.recentOpen && list.length > 0;
-    $("recent").hidden = list.length === 0;
-    $("recent-count").textContent = String(list.length);
-    $("recent-toggle").setAttribute("aria-expanded", String(open));
-    $("recent-toggle").querySelector(".caret").textContent = open ? "▾" : "▸";
-    $("recent-list").hidden = !open;
-    if (!open) { $("recent-list").replaceChildren(); return; }
+    // 1.9: its own section, the whole list (at most 200), filtered by the search box. Drawn only
+    // while the section is shown.
+    const all = state.recent;
+    const q = state.query.trim();
+    const list = q ? TV.filterRecent(all, q) : all;
+    $("recent").hidden = all.length === 0;
+    $("recent-count").textContent = q ? `${list.length} of ${all.length}` : String(all.length);
+    $("recent-off").hidden = state.settings.recordClosed !== false;
+    $("recent-empty").hidden = all.length > 0 && list.length > 0;
+    $("recent-empty-text").textContent = all.length
+      ? "No closed tab matches the search."
+      : state.settings.recordClosed === false
+        ? "TabVault is not remembering closed tabs. Turn it on to see the ones you close next."
+        : "No closed tabs yet. A tab you close shows here, so you can open it again.";
+    if (state.section !== "recent" || !list.length) { $("recent-list").replaceChildren(); renderSectionCounts(); return; }
+    renderSectionCounts();
     $("recent-list").replaceChildren(...TV.sections(list).flatMap((s) => {
       if (!s.batch) return s.entries.map(recentRow);
       const n = s.entries.length;
@@ -621,8 +729,10 @@
     if (incognitoFlags.size > 1) { toast("Cannot move incognito and normal tabs together"); return false; }
     const sourceIncognito = [...incognitoFlags][0] || false;
     if (windowId === "new") {
-      const w = await chrome.windows.create({ tabId: ids[0], incognito: sourceIncognito });
-      if (ids.length > 1) await chrome.tabs.move(ids.slice(1), { windowId: w.id, index: -1 });
+      // One message (review, 1.9): the worker makes the window, moves every tab, then focuses it,
+      // so a popup closed by the new window's focus cannot cut the move in half.
+      const r = await chrome.runtime.sendMessage({ type: "moveToNewWindow", tabIds: ids, incognito: sourceIncognito });
+      if (!r || !r.ok) throw new Error((r && r.error) || "no answer");
       return true;
     }
     const targetWindow = state.session.windows.find((w) => w.id === Number(windowId));
@@ -786,9 +896,12 @@
     open: () => {
       if (state.cursor === null) return;
       const r = visibleTabs().find((x) => x.id === state.cursor);
-      if (r) focusTab(r.id, r.windowId);
+      if (r) switchTo(r.id, r.windowId);
     },
     toggle: toggleCursorSelection,
+    sectionTabs: () => setSection("tabs"),
+    sectionNotes: () => setSection("notes"),
+    sectionRecent: () => setSection("recent"),
     group: () => { if (state.selected.size) groupOrUngroupSelection(); },
     dupes: () => openDialog("duplicates"),
     close: () => { if (state.selected.size) chrome.tabs.remove(selection()).catch((err) => toast(`Could not close: ${err.message || err}`)); },
@@ -805,6 +918,8 @@
           return;
         }
       }
+      // The popup: Esc closes it (a menu, a dialog or the palette took the key before this).
+      if (state.layout === "popup") { window.close(); return; }
       if (e.target.matches("input, select, textarea")) e.target.blur();
       state.query = "";
       $("search").value = "";
@@ -834,13 +949,15 @@
     // Alt+K opens the command palette (lib/palette.js opensPalette: not while typing in a field
     // other than the search box, where Option+K types a character on macOS).
     const field = { editable: Boolean(e.target && e.target.matches && e.target.matches("input, textarea, select, [contenteditable], [contenteditable] *")), id: e.target && e.target.id };
-    if (TV.opensPalette(e, field)) { e.preventDefault(); openPalette(); return; }
+    if (state.layout !== "popup" && TV.opensPalette(e, field)) { e.preventDefault(); openPalette(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const s = TV.findShortcut(e.key);
     if (!s || !s.action) return;
     const inField = e.target.matches("input, select, textarea");
     if (inField && s.action !== "escape") return; // typing, including "/" in the search field
     if ((s.action === "open" || s.action === "toggle") && e.target.closest("button")) return; // let the focused button take Enter/Space
+    // The popup leaves duplicates and save and close to the full page (their buttons are hidden there).
+    if (state.layout === "popup" && (s.action === "dupes" || s.action === "saveClose")) return;
     e.preventDefault();
     ACTIONS[s.action](e);
   });
@@ -886,7 +1003,7 @@
     { id: "groupRules", label: "Group rules (put new tabs into groups by site)", run: () => openDialog("groupRules") },
     { id: "newNote", label: "New note (for a site or for all sites)", command: "quick-note", run: () => openDialog("note", {}) },
     { id: "notes", label: "Show notes", run: () => window.TabVaultApp.showNotes() },
-    { id: "shelves", label: "Show shelves", run: () => { state.shelvesOpen = true; renderShelves(); if (state.shelves.length) $("shelves").scrollIntoView({ block: "nearest" }); else toast("No shelves yet: add one with Move to shelf or an idle rule in Settings"); } },
+    { id: "shelves", label: "Show shelves", run: () => { setSection("tabs"); state.shelvesOpen = true; renderShelves(); if (state.shelves.length) $("shelves").scrollIntoView({ block: "nearest" }); else toast("No shelves yet: add one with Move to shelf or an idle rule in Settings"); } },
   ];
   const palette = { open: false, rows: [], index: 0, returnFocus: null, confirmAll: false, confirmFolder: -1 };
 
@@ -895,11 +1012,13 @@
   function canOpenPanel() {
     return state.layout !== "panel" && Boolean(chrome.sidePanel && chrome.sidePanel.open);
   }
+  // From the popup the panel opens in the popup's window, inside the click, and the popup closes.
   function openSidePanel() {
     if (!canOpenPanel()) return;
     const target = state.currentWindowId !== null ? { windowId: state.currentWindowId } : null;
     if (!target) { toast("Could not find this window"); return; }
     chrome.sidePanel.open(target).catch((e) => toast("Could not open the side panel: " + (e.message || e)));
+    if (state.layout === "popup") window.close();
   }
 
   // ---- focus mode (1.4) -----------------------------------------------------------------
@@ -1309,9 +1428,25 @@
   function wire() {
     renderHints();
     wirePalette();
+    wireSections();
+    $("offer-switch").addEventListener("click", () => answerOffer(true));
+    $("offer-keep").addEventListener("click", () => answerOffer(false));
+    $("recent-on").addEventListener("click", () => saveSettings({ recordClosed: true }).then(() => { renderRecent(); toast("TabVault remembers closed tabs again"); }, (e) => toast(`Could not save: ${e.message || e}`)));
+    $("notes-empty-new").addEventListener("click", () => openDialog("note", {}));
+    $("popup-page").addEventListener("click", openFullPage);
+    $("popup-panel").addEventListener("click", () => openSidePanel());
+    $("popup-panel").hidden = !canOpenPanel();
+    $("btn-page").hidden = state.layout === "page";
+    $("btn-page").addEventListener("click", openFullPage);
+    if (state.layout === "popup") $("sel-clear").textContent = "Clear";
     $("search").addEventListener("input", (e) => { state.query = e.target.value; render(); });
     $("search").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { const r = visibleTabs()[0]; if (r) focusTab(r.id, r.windowId); }
+      if (state.section !== "tabs") return;
+      if (e.key === "Enter") {
+        const rows = visibleTabs();
+        const r = rows.find((x) => x.id === state.cursor) || rows[0];
+        if (r) switchTo(r.id, r.windowId);
+      }
       if (e.key === "ArrowDown") { e.preventDefault(); $("search").blur(); moveCursor(1); }
     });
     $("move-btn").addEventListener("click", (e) => { e.stopPropagation(); toggleMenu("move-menu", fillMoveMenu); });
@@ -1374,10 +1509,9 @@
       if (Object.keys(changes).some((k) => k === TV.SHELF_INDEX_KEY || k.startsWith("shelf:"))) scheduleShelves();
       // Settings written elsewhere (the worker's 1.3 migration, another TabVault page) are taken
       // over, so a later save here never writes back a stale copy.
-      if (changes.settings) { state.settings = TV.withDefaults(changes.settings.newValue); applySettings(); renderShelves(); updateBookmarksOn().catch(console.error); }
+      if (changes.settings) { state.settings = TV.withDefaults(changes.settings.newValue); applySettings(); renderShelves(); renderRecent(); updateBookmarksOn().catch(console.error); }
       if (Object.keys(changes).some((k) => k === TV.RECENT_KEY || k === TV.SNAP_INDEX_KEY || k.startsWith("snap:") || k === TV.SHELF_INDEX_KEY || k.startsWith("shelf:") || k === TV.SNOOZE_KEY)) savedChanged();
     });
-    $("recent-toggle").addEventListener("click", () => { state.recentOpen = !state.recentOpen; renderRecent(); });
     $("recent-clear").addEventListener("click", () => chrome.runtime.sendMessage({ type: "recentClear" }).then(() => toast("Recently closed cleared"), (e) => toast("Could not clear: " + (e.message || e))));
     $("dialog-backdrop").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeDialog(); });
 
@@ -1403,6 +1537,8 @@
     bookmarksOn: () => state.bm.on, bookmarkApi, moveBookmarksToDeleted, updateBookmarksOn,
     // 1.8 (app/notes.js): the search text, the layout and the window this page is in.
     getQuery: () => state.query, getLayout: () => state.layout, getCurrentWindowId: () => state.currentWindowId,
+    // 1.9: the sections, and the one way a row switches to its tab (the popup closes after).
+    getSection: () => state.section, setSection, switchTo, renderSectionCounts,
     // 1.8.1: the live keys of the browser-level commands (chrome.commands.getAll()).
     getCommands: () => commandKeys, commandKey: (name) => TV.commandKey(commandKeys, name), refreshCommandKeys, openShortcutsPage,
   };
@@ -1415,5 +1551,5 @@
   }
 
   // ready: settled once the page has started (app/notes.js waits for it before it reads a request).
-  window.TabVaultApp.ready = loadSettings().then(refresh).then(wire).then(updateBookmarksOn).then(loadRecent).then(loadShelves).then(loadFocus).then(refreshCommandKeys).then(askFocusFromUrl).catch((e) => { console.error(e); $("grid").textContent = `TabVault could not start: ${e.message || e}`; });
+  window.TabVaultApp.ready = loadSettings().then(refresh).then(wire).then(() => setSection(TV.startSection({ search: location.search, stored: readStoredSection() }))).then(updateBookmarksOn).then(loadRecent).then(loadShelves).then(loadFocus).then(refreshCommandKeys).then(askFocusFromUrl).then(() => { if (state.layout === "popup") $("search").focus(); }).catch((e) => { console.error(e); $("grid").textContent = `TabVault could not start: ${e.message || e}`; });
 })();

@@ -21,6 +21,34 @@ function runMigration() {
 }
 const ready = runMigration().catch((e) => console.warn("TabVault storage migration failed", e));
 
+// The settings, once, in one read and one write (lib/settings.js): 1.9's toolbar choice
+// (migrateActionOpens: a fresh install opens the popup; an install from before keeps its click and
+// is offered the popup once), then 1.3's idle rules (the 1.2 allowlist becomes never rules). It
+// runs before anything reads the toolbar setting: the click's memory and applyActionBehavior wait
+// for it, so an install from before 1.9 never shows the popup for a moment while it migrates.
+// A fresh install is known only from onInstalled's reason "install" (1.9 review); at a worker start
+// an empty store with no older data decides nothing and the button stays the full page until
+// onInstalled says. Every run goes through one queue, so the start and onInstalled never write over
+// each other. A read that fails changes nothing (withDefaults gives the full page to a store the
+// migration has not marked). self.migrateSettings(reason) is for the e2e harness.
+const OLDER_KEYS = ["snapIndex", "snapshots", "recentlyClosed", "shelfIndex", "notes"];
+let settingsQueue = Promise.resolve();
+function migrateSettings(reason) {
+  const run = settingsQueue.then(() => chrome.storage.local.get(["settings", ...OLDER_KEYS]).then((got) => {
+    const olderData = OLDER_KEYS.some((k) => got[k] !== undefined && !(Array.isArray(got[k]) && got[k].length === 0));
+    const a = TV.migrateActionOpens(got.settings || {}, { reason, olderData });
+    const m = TV.migrateIdleRules(a.settings);
+    if (a.changed || m.changed) return chrome.storage.local.set({ settings: m.settings });
+  }));
+  settingsQueue = run.catch(() => {});
+  return run;
+}
+self.migrateSettings = migrateSettings;
+const settingsReady = migrateSettings().catch((e) => console.warn("TabVault settings migration failed", e));
+chrome.runtime.onInstalled.addListener((details) => {
+  migrateSettings(details && details.reason).catch((e) => console.warn("TabVault settings migration failed", e));
+});
+
 // ---- open the page -------------------------------------------------------
 async function openPage() {
   const existing = await chrome.tabs.query({ url: PAGE_URL + "*" });
@@ -71,8 +99,14 @@ function applyActionBehavior() {
       const [front] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
       const frontNoted = Boolean(TV.noteBadge({ tab: front, notes: ctx.notes, show: ctx.settings.notesBadge, focusOn: ctx.focusOn }));
       b = TV.actionBehavior(ctx.settings, frontNoted);
+      // 1.9: the popup is set or cleared here and only here, in the same pass as the panel's
+      // open-on-click, so the three modes never claim the click together (actionBehavior gives a
+      // popup only in popup mode and open-on-click only in panel mode). Whatever claims the click
+      // is let go first: leaving popup mode the popup is cleared before the panel is switched on.
+      if (!b.popup) await chrome.action.setPopup({ popup: "" });
       if (chrome.sidePanel) await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: b.openPanelOnActionClick });
       lastPanelOnClick = b.openPanelOnActionClick;
+      if (b.popup) await chrome.action.setPopup({ popup: b.popup });
       await chrome.action.setTitle({ title: b.title });
     } while (actionWanted);
     return b;
@@ -90,11 +124,11 @@ let clickCtx = null;
 let clickCtxGen = 0;
 function loadClickCtx() {
   const gen = ++clickCtxGen;
-  return Promise.all([getSettings(), TV.readNotes(chrome.storage.local).catch(() => []), getFocus()]).then(([settings, notes, focus]) => {
+  return settingsReady.then(() => Promise.all([getSettings(), TV.readNotes(chrome.storage.local).catch(() => []), getFocus()]).then(([settings, notes, focus]) => {
     const ctx = { settings, notes, focusOn: Boolean(focus && focus.on) };
     if (gen === clickCtxGen) clickCtx = ctx;
     return ctx;
-  });
+  }));
 }
 function patchClickCtx(changes, area) {
   if (!clickCtx) return false;
@@ -128,6 +162,17 @@ function clickPanel(windowId, inGesture, fallback) {
     () => ({ ok: true, did: "panel", late: !inGesture }),
     (e) => fallback("the side panel did not open: " + String((e && e.message) || e)));
 }
+// Popup mode, but the click reached the worker: Chrome had no popup set yet (the instant the
+// browser starts, before applyActionBehavior ran). The setting is put in place first, so the next
+// click is Chrome's own, then Chrome is asked to open the popup (chrome.action.openPopup, Chrome
+// 127 and later); refused or missing, the full page opens. The click never does nothing.
+function clickPopup(windowId, fallback) {
+  if (!chrome.action.openPopup) { applyAction(); return fallback("this Chrome cannot open the popup from the worker"); }
+  // The popup must be set before Chrome can open it (review, 1.9): the pass runs first.
+  return applyActionBehavior().then(() => chrome.action.openPopup(typeof windowId === "number" ? { windowId } : {})).then(
+    () => ({ ok: true, did: "popup" }),
+    (e) => fallback("the popup did not open: " + String((e && e.message) || e)));
+}
 function runClickPlan(plan, tab, inGesture) {
   const windowId = tab && typeof tab.windowId === "number" ? tab.windowId : undefined;
   const late = !inGesture;
@@ -135,6 +180,7 @@ function runClickPlan(plan, tab, inGesture) {
   const notesPage = (why) => showNotes({ host: plan.host, target: "page" }).then(() => ({ ok: true, did: "notes-page", host: plan.host, late, why: why || "" }));
   if (plan.do === "open") {
     if (plan.where === "panel") return clickPanel(windowId, inGesture, page);
+    if (plan.where === "popup") return clickPopup(windowId, page);
     return page();
   }
   if (plan.do === "notes") {
@@ -351,11 +397,8 @@ const LAST_RUN_KEY = "autoDiscard.lastRun";
 self.idleClockOffset = 0;
 function idleNow() { return Date.now() + (Number(self.idleClockOffset) || 0); }
 
-// Settings version for 1.3: the 1.2 allowlist becomes never rules, once (lib/settings.js).
-const rulesReady = chrome.storage.local.get("settings").then(({ settings }) => {
-  const m = TV.migrateIdleRules(settings || {});
-  if (m.changed) return chrome.storage.local.set({ settings: m.settings });
-}).catch((e) => console.warn("TabVault idle-rules migration failed", e));
+// The settings migrations run once, at the top of this file (settingsReady); the idle rules wait for them.
+const rulesReady = settingsReady;
 
 // Every shelf write goes through this queue (the page only reads shelves).
 let shelfQueue = Promise.resolve();
@@ -533,7 +576,7 @@ const SESSION_START_KEY = "sessionStartedAt";
 
 function cacheTab(t) {
   if (!t || typeof t.id !== "number") return;
-  tabCache.set(t.id, { url: t.url || t.pendingUrl || "", title: t.title || "", favIconUrl: t.favIconUrl || "", windowId: t.windowId, groupId: t.groupId });
+  tabCache.set(t.id, { url: t.url || t.pendingUrl || "", title: t.title || "", favIconUrl: t.favIconUrl || "", windowId: t.windowId, groupId: t.groupId, incognito: Boolean(t.incognito) });
 }
 chrome.tabs.query({}).then((tabs) => { for (const t of tabs) if (!tabCache.has(t.id)) cacheTab(t); }).catch(() => {});
 if (chrome.tabGroups) {
@@ -585,7 +628,7 @@ async function describeClosed(tabId, cached) {
     const t = w.tabs.find((x) => x.id === tabId);
     if (!t) continue;
     const g = t.groupId === null ? null : (w.groups || []).find((x) => x.id === t.groupId);
-    return { url: t.url, title: t.title, favIconUrl: t.favIconUrl, windowId: w.id, groupTitle: g ? g.title : "" };
+    return { url: t.url, title: t.title, favIconUrl: t.favIconUrl, windowId: w.id, groupTitle: g ? g.title : "", incognito: Boolean(w.incognito) };
   }
   return null;
 }
@@ -598,7 +641,7 @@ function flushClosingWindow(windowId) {
   const closedAt = Date.now();
   Promise.all(bucket.items).then((infos) => {
     const batch = `w${windowId}-${closedAt}`;
-    return appendRecent(infos.filter(Boolean).map((info) => TV.closedEntry(info, { groupTitle: info.groupTitle, closedAt, batch, shelf: info.shelf, snooze: info.snooze })));
+    return appendRecent(infos.filter((info) => TV.keepClosed(info, OWN_PREFIX)).map((info) => TV.closedEntry(info, { groupTitle: info.groupTitle, closedAt, batch, shelf: info.shelf, snooze: info.snooze })));
   }).catch((e) => console.warn("TabVault recently-closed failed", e));
 }
 
@@ -622,10 +665,27 @@ chrome.tabs.onRemoved.addListener((tabId, info) => {
     bucket.items.push(described);
     return;
   }
-  described.then((d) => (d ? appendRecent([TV.closedEntry(d, { groupTitle: d.groupTitle, closedAt: Date.now(), shelf: d.shelf, snooze: d.snooze })]) : null))
+  described.then((d) => (d && TV.keepClosed(d, OWN_PREFIX) ? appendRecent([TV.closedEntry(d, { groupTitle: d.groupTitle, closedAt: Date.now(), shelf: d.shelf, snooze: d.snooze })]) : null))
     .catch((e) => console.warn("TabVault recently-closed failed", e));
 });
 chrome.windows.onRemoved.addListener((windowId) => flushClosingWindow(windowId));
+
+// ---- move to a new window (1.9 review) ----------------------------------------------
+// The selection bar's Move to New window, from the page, the panel or the popup: one message, so a
+// popup that closes the moment the new window takes the focus cannot cut the move in half. The
+// window is made unfocused, every tab is moved, then it comes to the front.
+async function moveToNewWindow({ tabIds, incognito } = {}) {
+  const asked = (Array.isArray(tabIds) ? tabIds : []).filter(Number.isInteger);
+  // Only the tabs that still exist: one closed meanwhile would fail the whole move and leave the
+  // first tab alone in the new window (re-review, 1.9).
+  const live = await Promise.all(asked.map((id) => chrome.tabs.get(id).then(() => id, () => null)));
+  const ids = live.filter((id) => id !== null);
+  if (!ids.length) return { ok: false, error: asked.length ? "those tabs are closed" : "no tab chosen" };
+  const w = await chrome.windows.create({ tabId: ids[0], incognito: incognito === true, focused: false });
+  if (ids.length > 1) await chrome.tabs.move(ids.slice(1), { windowId: w.id, index: -1 });
+  await chrome.windows.update(w.id, { focused: true }).catch(() => {});
+  return { ok: true, windowId: w.id, moved: ids.length };
+}
 
 // ---- save and close --------------------------------------------------------------
 // The page has already confirmed with the count (never skipped). A kept snapshot of the chosen
@@ -1306,6 +1366,19 @@ tidyCheck().catch(() => {});
 // page: the site and the title come from chrome.tabs.
 const NOTE_FILE = "app/quick-note.js";
 const NOTE_REQUEST_KEY = "noteRequest";
+// Every write of a note request and every removal of one, in order (re-review, 1.9).
+let requestQueue = Promise.resolve();
+// A request's time is also its name, so two made in the same millisecond never share one.
+let lastRequestAt = 0;
+function nextRequestAt() {
+  lastRequestAt = Math.max(Date.now(), lastRequestAt + 1);
+  return lastRequestAt;
+}
+function requestWrite(fn) {
+  const run = requestQueue.then(fn);
+  requestQueue = run.catch(() => {});
+  return run;
+}
 let notesQueue = Promise.resolve();
 function notesWrite(fn) {
   const run = notesQueue.then(fn);
@@ -1330,12 +1403,13 @@ function notesChange(change) {
 // the Notes section (kind "show"). A page acts on a request once, and only while it is fresh.
 function noteRequest(target, t, tab) {
   const req = {
-    at: Date.now(), kind: "write", target, host: t.host,
+    at: nextRequestAt(), kind: "write", target, host: t.host,
     title: t.host && tab && typeof tab.title === "string" ? TV.cutText(tab.title, TV.TITLE_MAX) : "",
     windowId: tab && typeof tab.windowId === "number" ? tab.windowId : null,
     tabId: tab && typeof tab.id === "number" ? tab.id : null,
   };
-  return { req, stored: chrome.storage.session.set({ [NOTE_REQUEST_KEY]: req }).catch(() => {}) };
+  self.lastNoteRequest = req; // the e2e harness: a page removes the stored copy once it acts
+  return { req, stored: requestWrite(() => chrome.storage.session.set({ [NOTE_REQUEST_KEY]: req })).catch(() => {}) };
 }
 // The last fallback: the dashboard in a new tab with the box open. It needs no user gesture.
 async function openNotePage(t, tab, why) {
@@ -1451,10 +1525,24 @@ self.runQuickNote = runQuickNote;
 // a site whose page cannot take the box (1.8.1: host, that site's notes only). target "page": the
 // full page acts (it is brought to the front or opened); "panel": the side panel of windowId,
 // which the caller opens inside the click's gesture right after this synchronous call.
-function notesShowRequest({ host = "", target = "page", windowId = null } = {}) {
-  const req = { at: Date.now(), kind: "show", target, host: TV.cleanHost(host), windowId: typeof windowId === "number" ? windowId : null };
-  return { req, stored: chrome.storage.session.set({ [NOTE_REQUEST_KEY]: req }).catch(() => {}) };
+// tabId (review, 1.9): the one full page meant, so no other open page acts on it.
+function notesShowRequest({ host = "", target = "page", windowId = null, tabId = null } = {}) {
+  const req = { at: nextRequestAt(), kind: "show", target, host: TV.cleanHost(host), windowId: typeof windowId === "number" ? windowId : null, tabId: typeof tabId === "number" ? tabId : null };
+  self.lastNoteRequest = req;
+  return { req, stored: requestWrite(() => chrome.storage.session.set({ [NOTE_REQUEST_KEY]: req })).catch(() => {}) };
 }
+// A page acted on a request: it is gone for every page (a reload, another page, the panel).
+// The read and the removal run inside the one request queue, so no request written in between is
+// read as this one and removed (re-review, 1.9).
+function noteRequestDone(at) {
+  return requestWrite(async () => {
+    const r = await chrome.storage.session.get(NOTE_REQUEST_KEY);
+    const req = r[NOTE_REQUEST_KEY];
+    if (req && req.at === at) await chrome.storage.session.remove(NOTE_REQUEST_KEY);
+  }).catch(() => {});
+}
+self.notesShowRequest = notesShowRequest; // the e2e harness (NK's race)
+self.noteRequestDone = noteRequestDone;
 // The holder says its box never drew (1.8.1; app/quick-note.js, after 8 s): the key press, the
 // click or the menu item would otherwise end in nothing. Taken only from this extension's content
 // script in frame 0 of a normal tab (isNoteHolderSender) with the word of that tab's young grant
@@ -1482,9 +1570,18 @@ async function noteHolderFailed(msg, sender) {
   }
   return page();
 }
+// The full page at the Notes section: the TabVault tab openPage would bring forward is named in
+// the request; with none open, a new tab is opened with ?show=<at>, which only that tab carries.
 async function showNotes(opts = {}) {
-  await notesShowRequest({ ...opts, target: "page" }).stored;
-  await openPage();
+  const [existing] = await chrome.tabs.query({ url: PAGE_URL + "*" });
+  if (existing) {
+    await notesShowRequest({ ...opts, target: "page", tabId: existing.id }).stored;
+    await openPage();
+    return { ok: true };
+  }
+  const { req, stored } = notesShowRequest({ ...opts, target: "page" });
+  await stored;
+  await chrome.tabs.create({ url: PAGE_URL + "?show=" + req.at });
   return { ok: true };
 }
 // The box (the frame) may ask five things: what to show, save this text (for this site or for all
@@ -1692,6 +1789,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       enqueue(async () => { await TV.pinSnapshot(chrome.storage.local, msg.id, msg.pinned); return { ok: true }; }).then(reply, fail);
       return true;
     case "openPage": openPage().then(() => reply({ ok: true }), fail); return true;
+    case "noteRequestDone": noteRequestDone(msg.at).then(() => reply({ ok: true }), fail); return true;
+    case "moveToNewWindow": moveToNewWindow(msg).then(reply, fail); return true;
     case "discardIdleNow": runAutoDiscard({ force: true }).then(reply, fail); return true;
     case "runIdleNow": runAutoDiscard({ manual: true }).then(reply, fail); return true;
     case "idleDryRun": idleDryRun(msg.rule || {}).then(reply, fail); return true;

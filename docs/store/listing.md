@@ -150,14 +150,14 @@ the `setup-trivy` tag it depended on).
 | Field | Value |
 |---|---|
 | Title (from manifest `name`, 33 characters, kept at or under 45) | `TabVault: Open-Source Tab Manager` |
-| Summary (from manifest `description`, 128 characters, max 132) | `Every window and tab in one page or the side panel. Search, group, dedupe, unload idle tabs, reopen closed tabs, keep snapshots.` |
+| Summary (from manifest `description`, 130 characters, max 132; 1.9) | `Every window and tab in a popup, a page or the side panel. Search, group, dedupe, unload idle tabs, reopen closed tabs, snapshots.` |
 | Category | `Productivity` → subcategory `Tools`. TabVault manages the browser's own windows and tabs rather than acting on page content, which is what the Tools subcategory covers; if the dashboard offers only one level, choose `Productivity`. |
 | Language | `English` |
 
 **Description** (paste as is):
 
 ```
-TabVault is an open-source tab manager. It puts every window and tab you have open into a single page, and keeps local snapshots of your session so a crash or a stray click does not cost you your tabs.
+TabVault is an open-source tab manager. It puts every window and tab you have open into a single page, opens a small popup under its toolbar button for quick search and switching, and keeps local snapshots of your session so a crash or a stray click does not cost you your tabs.
 
 Free memory on your terms: pick the tabs you are not using and click Discard, or turn on Unload idle tabs in Settings and TabVault unloads tabs you have not used for the time you choose (15 minutes to 4 hours). Unloaded tabs stay in their windows and reload when you click them; the tab you are on, tabs playing sound, pinned tabs (unless you allow it) and protected groups are never unloaded. Write a rule per site to unload its tabs sooner, never touch them, or file them onto a shelf. Nothing is closed unless a rule you wrote says so: a shelving rule stays off until you have run its dry run and turned it on, and every tab it closes is saved to the shelf first. All of it is off until you turn it on.
 
@@ -251,7 +251,7 @@ output onto white; check byte 25 of each file is 2 after regenerating.
 **Single purpose** (paste):
 
 ```
-TabVault lists every browser window and tab in one page (or in the side panel) so the user can search, organise, unload and clean them up, files idle tabs onto local shelves by the user's rules, puts tabs away until a time the user picks (snooze), groups new tabs by the user's site rules, offers a weekly review of stale and duplicate tabs, and keeps local snapshots of that session and a list of recently closed tabs so they can be exported, restored and reopened; on request it veils the user's other windows so one window stays in focus; on a keyboard shortcut it lets the user write a short note about the site they are on, kept locally and shown again on that site; and, when the user turns it on, it searches, saves, de-duplicates and backs up the user's bookmarks. All data stays in the browser's local extension storage.
+TabVault lists every browser window and tab in one page (or in the side panel, or in a small popup under its toolbar button) so the user can search, organise, unload and clean them up, files idle tabs onto local shelves by the user's rules, puts tabs away until a time the user picks (snooze), groups new tabs by the user's site rules, offers a weekly review of stale and duplicate tabs, and keeps local snapshots of that session and a list of recently closed tabs so they can be exported, restored and reopened; on request it veils the user's other windows so one window stays in focus; on a keyboard shortcut it lets the user write a short note about the site they are on, kept locally and shown again on that site; and, when the user turns it on, it searches, saves, de-duplicates and backs up the user's bookmarks. All data stays in the browser's local extension storage.
 ```
 
 **Permission justifications** (one box per permission; these are every
@@ -900,3 +900,34 @@ same list to tick):
 `fix/quick-note-shortcut` on a Windows checkout, the same hash both times;
 rebuild from the `v1.8.1` tag once it is reviewed and tagged, and check the
 hash again before the upload).
+
+## 21. What's new in 1.9.0 "Popup and sections" (for the update)
+
+Built 2026-12-18 and 2026-12-19 on branch `feat/popup-sections-1.9.0`; reviewed once by Naqid
+(fix first, fixed), not tagged, not uploaded. No permission changes: the manifest differs from
+1.8.1 in the version and the summary only (no `default_popup`: the popup is set by the worker,
+`chrome.action.setPopup`, so an install that keeps the full page never sees one). The package
+size and hash are in `docs/HISTORY.md` (the 1.9.0 review entry).
+
+What changes in the dashboard: the summary (section 4's table, the manifest's `description`,
+130 characters), the first paragraph of the description, the single purpose (section 5), and this
+block at the top of the description (it replaces the NEW IN 1.8.1 block; keep NEW IN 1.8 below it):
+
+```
+NEW IN 1.9
+• Click the TabVault button and a small popup opens under it: type to find any open tab, press Enter to go to it, or tick a few and move, group, unload or close them. On a site you wrote notes for, its notes are at the top with a field for one more. Open TabVault and Open in side panel are always at the bottom.
+• If you already use TabVault, your button keeps doing what it did; the TabVault page offers the popup once, with Use the popup and Keep. A new install starts with the popup. Settings, Toolbar button opens: Popup, Full page or Side panel.
+• The TabVault page has three sections: Tabs, Notes and Recently closed, with their counts. Press 1, 2 or 3 to switch; each place remembers the one you were in.
+• Tabs closed in a private (incognito) window are no longer kept in Recently closed.
+```
+
+The reviewer's questions this may raise: the popup is the extension's own page
+(`app/index.html?popup=1`) and reads nothing new; it shows the site's notes from the extension's
+storage, with nothing put on the web page. The `tabs`, `storage` and `activeTab` rows of section 5
+need no change.
+
+The store sentence offered to the owner for elsewhere (a post, the GitHub page):
+
+```
+Click the TabVault button for a small popup: type to find any open tab, switch to it, or close, group and move several at once; your notes for the site you are on are right there too.
+```

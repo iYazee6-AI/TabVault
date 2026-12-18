@@ -32,7 +32,10 @@ test("ranking: a prefix match beats a word start beats a substring; actions win 
   assert.equal(rows[1].kind, "tab");
   assert.equal(rows[1].tab.id, 2);
   const notes = filterPalette("notes", actions, tabs, { domainOf });
-  assert.equal(notes[0].tab.id, 1, "the word 'notes' starts a word in the title");
+  // 1.9: the table has a "Notes section" action (key 2), a prefix match, so it comes first.
+  assert.equal(notes[0].kind, "action");
+  assert.equal(notes[0].action.id, "sectionNotes");
+  assert.equal(notes.find((r) => r.kind === "tab").tab.id, 1, "the word 'notes' starts a word in the title");
 });
 
 test("tabs match on every word in title or URL; misses are dropped; the limit holds", () => {

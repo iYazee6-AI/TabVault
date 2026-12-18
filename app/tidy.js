@@ -124,6 +124,7 @@
     $("snoozed-list").replaceChildren(...(open ? list.map(snoozeRow) : []));
   }
   App.showSnoozed = () => {
+    App.setSection("tabs");
     st.open = true;
     renderSnoozed();
     if (TV.sleeping(st.snoozed).length) $("snoozed").scrollIntoView({ block: "nearest" });

@@ -30,7 +30,7 @@
   async function openSite(host) {
     for (const w of App.getSession().windows) {
       const t = w.tabs.find((x) => TV.noteHost(x.url) === host);
-      if (t) { await App.focusTab(t.id, w.id); return; }
+      if (t) { await App.switchTo(t.id, w.id); return; }
     }
     await chrome.tabs.create({ url: `https://${host}/`, active: true });
   }
@@ -79,13 +79,15 @@
     const q = App.getQuery().trim();
     const matched = q ? TV.filterNotes(st.notes, q) : st.notes;
     const groups = TV.groupNotes(matched, st.filter, st.site);
-    // A search that finds notes opens the section by itself.
-    const open = (st.open || Boolean(q && matched.length)) && (st.notes.length > 0 || Boolean(st.undo));
+    // 1.9: the Notes section of its own, drawn while it is shown. In the Tabs section a search
+    // that finds notes says so in the switcher ("Notes 2 of 5") instead of opening anything.
+    const open = App.getSection() === "notes" && (st.notes.length > 0 || Boolean(st.undo));
     $("notes").hidden = st.notes.length === 0 && !st.undo;
+    $("notes-empty").hidden = st.notes.length > 0 || Boolean(st.undo);
     $("notes-count").textContent = q ? `${matched.length} of ${TV.notesSummary(st.notes)}` : TV.notesSummary(st.notes);
-    $("notes-toggle").setAttribute("aria-expanded", String(open));
-    $("notes-toggle").querySelector(".caret").textContent = open ? "▾" : "▸";
     $("notes-list").hidden = !open;
+    if (App.renderSectionCounts) App.renderSectionCounts();
+    renderSiteNotes();
     if (!open) { $("notes-list").replaceChildren(); return; }
     const now = Date.now();
     const nodes = [el("div", { class: "nchips", role: "group", "aria-label": "Which notes to show" }, chip("", "All"), chip("all", "All sites notes"), chip("site", "By site"), st.site ? siteChip() : null)];
@@ -106,9 +108,64 @@
   function showNotes(site = "") {
     st.open = true;
     st.site = TV.cleanHost(site);
-    renderNotes();
-    if (st.notes.length) $("notes").scrollIntoView({ block: "nearest" });
-    else toast(TV.noNotesHint(App.commandKey("quick-note")));
+    App.setSection("notes");
+    if (!st.notes.length) toast(TV.noNotesHint(App.commandKey("quick-note")));
+  }
+
+  // ---- the popup's site notes (1.9) ---------------------------------------------------------------
+  // The 1.8.1 rule, kept in popup mode: a click on a site with notes shows that site's notes. Here
+  // they sit on top of the popup (Tabs and Recently closed; the Notes section opens on that site),
+  // newest first, three at most, with a field that adds one more for the site. Nothing is put on
+  // the page: the popup is TabVault's own. The site and the title come from the tab list.
+  const SITE_NOTES_SHOWN = 3;
+  let siteKey = "";
+  function frontTab() {
+    const id = App.getCurrentWindowId();
+    const w = App.getSession().windows.find((x) => x.id === id);
+    const t = w && w.tabs.find((x) => x.active);
+    return t ? { ...t, incognito: Boolean(w.incognito) } : null;
+  }
+  function renderSiteNotes() {
+    const box = $("site-notes");
+    if (App.getLayout() !== "popup") { box.hidden = true; return; }
+    const tab = frontTab();
+    const got = TV.popupSiteNotes({ tab, notes: st.notes, show: App.getSettings().notesBadge });
+    if (!got) { box.hidden = true; box.replaceChildren(); siteKey = ""; return; }
+    // Redrawn only when the site or its notes change, so a tab event never wipes what is being typed.
+    const key = got.host + "|" + got.notes.map((n) => n.id + n.updatedAt).join(",");
+    if (key === siteKey && !box.hidden) return;
+    siteKey = key;
+    const now = Date.now();
+    const area = el("textarea", { id: "site-note-text", rows: "2", maxlength: String(TV.NOTE_MAX_CHARS), placeholder: `Add a note for ${got.host}`, "aria-label": `Add a note for ${got.host}` });
+    const save = async () => {
+      const text = area.value;
+      if (!text.trim()) return;
+      area.disabled = true;
+      const r = await send({ type: "noteAdd", text, scope: "site", host: got.host, title: tab.title || "" });
+      area.disabled = false;
+      if (!r || !r.ok) { toast((r && r.error) || "The note could not be saved."); area.focus(); return; }
+      toast(`Note saved for ${got.host}`);
+    };
+    area.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape") { e.preventDefault(); area.blur(); $("search").focus(); return; }
+      if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) { e.preventDefault(); save(); }
+    });
+    const more = got.notes.length - SITE_NOTES_SHOWN;
+    box.replaceChildren(
+      el("div", { class: "shost" }, App.favicon({ id: "site-notes-fav", favIconUrl: tab.favIconUrl || "" }, got.host), el("span", { class: "mono" }, got.host), el("span", { class: "ncount" }, plural(got.notes.length, "note"))),
+      ...got.notes.slice(0, SITE_NOTES_SHOWN).map((n) => el("div", { class: "snote", dataset: { note: n.id } }, n.text, el("span", { class: "nmeta" }, TV.noteDateText(n.createdAt, now)))),
+      area,
+      el("div", { class: "srow" }, el("span", {}, "Enter saves · Shift+Enter new line"),
+        el("button", { type: "button", class: "small", id: "site-notes-all", onclick: () => showNotes(got.host) }, more > 0 ? `All ${got.notes.length}` : "In Notes")));
+    box.hidden = false;
+  }
+  App.renderSiteNotes = renderSiteNotes;
+  // The popup opened on the Notes section of a noted site: that site's notes first.
+  function popupNotesFirst() {
+    if (App.getLayout() !== "popup" || App.getSection() !== "notes") return;
+    const got = TV.popupSiteNotes({ tab: frontTab(), notes: st.notes, show: App.getSettings().notesBadge });
+    if (got) { st.site = got.host; renderNotes(); }
   }
 
   // ---- the note box as a dialog ------------------------------------------------------------------
@@ -202,37 +259,25 @@
 
   // ---- requests from the worker ------------------------------------------------------------------
   // The shortcut on a page that cannot take the box, the box's "Open all notes", and the shortcut
-  // pressed on this page: the worker writes what it wants into storage.session; the page it is
-  // meant for acts once, while the request is fresh.
+  // pressed on this page: the worker writes what it wants into storage.session for ONE page
+  // (lib/notes.js noteRequestForMe); that page acts once, while the request is fresh, and tells
+  // the worker, which removes it (1.9 review), so a reload, another open page or the panel never
+  // acts on it again.
   async function onRequest(req) {
     if (!req || typeof req.at !== "number" || st.handled.has(req.at) || Date.now() - req.at > REQUEST_FRESH_MS) return;
-    const layout = App.getLayout();
-    if (req.kind === "show") {
-      // target "panel" (1.8.1): the side panel of that window; anything else: the full page.
-      const forMe = req.target === "panel" ? layout === "panel" && req.windowId === App.getCurrentWindowId() : layout === "page";
-      if (!forMe) return;
-      st.handled.add(req.at);
-      showNotes(typeof req.host === "string" ? req.host : "");
-      return;
-    }
-    if (req.kind !== "write") return;
-    let mine = false;
-    if (req.target === "panel") mine = layout === "panel" && req.windowId === App.getCurrentWindowId();
-    else if (req.target === "page") mine = new URLSearchParams(location.search).get("note") === String(req.at);
-    else if (req.target === "own") {
-      const own = await chrome.tabs.getCurrent().catch(() => null);
-      mine = Boolean(own) && own.id === req.tabId;
-    }
-    if (!mine || st.handled.has(req.at)) return;
+    const own = App.getLayout() === "page" ? await chrome.tabs.getCurrent().catch(() => null) : null;
+    const me = { layout: App.getLayout(), tabId: own ? own.id : null, windowId: App.getCurrentWindowId(), search: location.search };
+    if (!TV.noteRequestForMe(req, me) || st.handled.has(req.at)) return;
     st.handled.add(req.at);
-    openDialog("note", { host: req.host, title: req.title });
+    send({ type: "noteRequestDone", at: req.at });
+    if (req.kind === "show") showNotes(typeof req.host === "string" ? req.host : "");
+    else openDialog("note", { host: req.host, title: req.title });
   }
 
   App.getNotes = () => st.notes.slice();
   App.renderNotes = renderNotes;
   App.showNotes = showNotes;
 
-  $("notes-toggle").addEventListener("click", () => { st.open = !st.open; renderNotes(); });
   $("notes-new").addEventListener("click", () => openDialog("note", {}));
   $("btn-note").addEventListener("click", () => openDialog("note", {}));
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -240,5 +285,5 @@
     if (area === "session" && changes[NOTE_REQUEST_KEY]) onRequest(changes[NOTE_REQUEST_KEY].newValue).catch(console.error);
   });
   // After the page has started (its window is known), so a panel request can be matched.
-  App.ready.then(loadNotes).then(() => chrome.storage.session.get(NOTE_REQUEST_KEY)).then((got) => onRequest(got[NOTE_REQUEST_KEY])).catch(console.error);
+  App.ready.then(loadNotes).then(popupNotesFirst).then(() => chrome.storage.session.get(NOTE_REQUEST_KEY)).then((got) => onRequest(got[NOTE_REQUEST_KEY])).catch(console.error);
 })();

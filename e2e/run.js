@@ -14,7 +14,7 @@ const BASE = `http://localhost:${PORT}/test-pages`;
 // extensions), so no window appears on the screen; the same switch as tools/screenshots.js.
 const HEADLESS = process.env.TABVAULT_HEADLESS === "1";
 
-const ORDER = ["A", "B", "C", "D", "E", "F", "G", "H", "I-a", "I-b", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "TA", "TC", "TD", "TE", "TF", "TG", "NA", "NB", "NC", "ND", "NE", "NF", "NG", "NH", "NI", "NJ", "TB"];
+const ORDER = ["A", "B", "C", "D", "E", "F", "G", "H", "I-a", "I-b", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF", "AG", "AH", "TA", "TC", "TD", "TE", "TF", "TG", "NA", "NB", "NC", "ND", "NE", "NF", "NG", "NH", "NI", "NJ", "NK", "PA", "PC", "PB", "SA", "TB"];
 // --only W,X (or TABVAULT_E2E_ONLY=W,X) runs just those scenarios. The shared fixtures and the
 // steps between scenarios still run, so a scenario alone sees the same setup as in the full run.
 const onlyArg = process.argv.indexOf("--only");
@@ -289,6 +289,8 @@ async function main() {
       }
       await appPage.fill("#search", "").catch(() => {});
       if (await appPage.$("#selbar:not([hidden])").catch(() => null)) await clearSelection();
+      // 1.9: every scenario starts on the Tabs section.
+      await appPage.evaluate(() => window.TabVaultApp.setSection("tabs")).catch(() => {});
     }
 
     // Export, Import, Settings and Help live in the header's "⋯" menu since 1.1.
@@ -1273,10 +1275,12 @@ async function main() {
       await (await worker()).evaluate((id) => chrome.tabs.remove(id), t.id);
       const entry = await waitFor(async () => (await recentList()).find((e) => e.url === rcUrl), { timeout: 8000 });
 
+      // 1.9: Recently closed is a section of its own, reached through the switcher.
+      await waitFor(async () => (await appPage.$eval("#sec-recent-count", (n) => n.textContent)) !== "0", { timeout: 5000 });
+      assert(!(await appPage.isVisible("#recent")), "the closed list shows in the Tabs section");
+      await appPage.click("#sec-recent");
       await appPage.waitForSelector("#recent:not([hidden])");
-      const heading = await appPage.$eval("#recent-toggle", (n) => n.textContent);
-      assert((await appPage.$eval("#recent-list", (n) => n.hidden)) === true, "the section is not collapsed by default");
-      await appPage.click("#recent-toggle");
+      const heading = await appPage.$eval("#recent .stitle", (n) => n.textContent);
       await appPage.waitForSelector(`#recent-list [data-recent="${entry.id}"]`);
       const ownWindow = await appPage.evaluate(() => chrome.tabs.getCurrent().then((x) => x.windowId));
       await appPage.click(`#recent-list [data-recent="${entry.id}"] button.reopen`);
@@ -1308,7 +1312,7 @@ async function main() {
         return mine.length === 2 && mine[0].windowId === mine[1].windowId ? mine : null;
       }, { timeout: 10000 });
       await (await worker()).evaluate((id) => chrome.windows.remove(id), back[0].windowId);
-      record("V", "PASS", `closed ${rcUrl}: listed (heading "${heading.trim()}", collapsed by default), Reopen put it back in the current window ${ownWindow} and removed the entry; a closed 2-tab window was listed as batch ${batch} and Reopen all brought both back in one window`);
+      record("V", "PASS", `closed ${rcUrl}: listed in its section (heading "${heading.trim()}", not shown in Tabs), Reopen put it back in the current window ${ownWindow} and removed the entry; a closed 2-tab window was listed as batch ${batch} and Reopen all brought both back in one window`);
     } catch (e) {
       record("V", "FAIL", e.message);
     }
@@ -2065,7 +2069,8 @@ async function main() {
         const start = await behavior();
         assert(start.panel === false && start.title === "Open TabVault", `default: ${JSON.stringify(start)}`);
         const storedStart = await (await worker()).evaluate(() => chrome.storage.local.get("settings").then((r) => (r.settings || {}).actionOpens));
-        assert(storedStart === undefined || storedStart === "page", `stored actionOpens at start = ${storedStart}`);
+        // 1.9: a fresh install (the harness copy is one) opens the popup; a page that saved its settings stored that default.
+        assert(storedStart === undefined || storedStart === "popup", `stored actionOpens at start = ${storedStart}`);
 
         await setOpens("panel");
         const on = await waitFor(async () => { const b = await behavior(); return b.panel === true && b.title === "Open TabVault side panel" ? b : null; }, { timeout: 5000 });
@@ -3060,8 +3065,14 @@ async function main() {
         await waitFor(async () => appPage.$eval("#notes", (n) => !n.hidden), { timeout: 5000 });
         const summary = await waitForTextContains(appPage, "#notes-count", "4 notes", 5000);
         assert(summary === "4 notes · 2 sites", `summary "${summary}"`);
-        assert(await appPage.$eval("#notes-list", (n) => n.hidden), "the section is open by default");
-        await appPage.click("#notes-toggle");
+        // 1.9: the Notes section of its own: not drawn while Tabs is shown, opened from the switcher.
+        assert(await appPage.$eval("#notes-list", (n) => n.hidden), "the notes list is drawn in the Tabs section");
+        assert((await appPage.$eval("#sec-notes-count", (n) => n.textContent)) === "4", "the switcher does not count the notes");
+        await appPage.fill("#search", "faisal");
+        const tabsSearchCount = await waitFor(async () => { const t = await appPage.$eval("#sec-notes-count", (n) => n.textContent); return t === "1 of 4" ? t : null; }, { timeout: 5000 });
+        assert(await appPage.$eval("#notes-list", (n) => n.hidden), "a search in Tabs opened the notes");
+        await appPage.fill("#search", "");
+        await appPage.click("#sec-notes");
         const groupsOf = () => appPage.$$eval("#notes-list .ngroup", (gs) => gs.map((g) => [g.dataset.site, [...g.querySelectorAll(".ntext")].map((x) => x.textContent)]));
         const groups = await groupsOf();
         assert(JSON.stringify(groups) === JSON.stringify([["all", [seeds[3].text]], ["127.0.0.1", [seeds[2].text]], ["github.com", [seeds[1].text, seeds[0].text]]]), `groups: ${JSON.stringify(groups)}`);
@@ -3157,7 +3168,7 @@ async function main() {
         const tooLong = await addNote({ text: "x".repeat(2001), scope: "all" });
         const noSite = await addNote({ text: "no site", scope: "site", host: "not a host" });
         assert(!tooLong.ok && tooLong.error.includes("2,000") && !noSite.ok && (await notesList()).length === 6, `limits: ${JSON.stringify([tooLong, noSite])}`);
-        record("NC", "PASS", `hidden with no notes, then "${summary}", collapsed; groups ${JSON.stringify(groups.map((g) => [g[0], g[1].length]))} with the All sites group first; meta "${metaTitle}" and "${metaAll}"; Edit saved on Enter and kept site and scope; Delete showed "${undoText.trim()}" and Undo restored the same note (id, dates); search "faisal" -> "${byText}", "GitHub" -> 2 rows, no match -> 0; chips: ${onlyAll.join()} | ${onlySites.join()} | ${everything.join()}; Open site focused the open 127.0.0.1 tab (${countBefore} tabs before and after); New note from the header saved for all sites (empty: "${emptyErr.trim()}"), from the menu for "${fromMenu.host}" (typed WWW.Example.com); 2,001 characters refused: "${tooLong.error}".`);
+        record("NC", "PASS", `hidden with no notes, then "${summary}", not drawn in Tabs (a search there counts "${tabsSearchCount}" in the switcher); groups ${JSON.stringify(groups.map((g) => [g[0], g[1].length]))} with the All sites group first; meta "${metaTitle}" and "${metaAll}"; Edit saved on Enter and kept site and scope; Delete showed "${undoText.trim()}" and Undo restored the same note (id, dates); search "faisal" -> "${byText}", "GitHub" -> 2 rows, no match -> 0; chips: ${onlyAll.join()} | ${onlySites.join()} | ${everything.join()}; Open site focused the open 127.0.0.1 tab (${countBefore} tabs before and after); New note from the header saved for all sites (empty: "${emptyErr.trim()}"), from the menu for "${fromMenu.host}" (typed WWW.Example.com); 2,001 characters refused: "${tooLong.error}".`);
       } catch (e) {
         record("NC", "FAIL", e.message);
       } finally {
@@ -3194,7 +3205,7 @@ async function main() {
             const p = self.runQuickNote(t);
             const syncCalls = calls.slice(); // read before any await: the call must be synchronous
             const reply = await p;
-            const { noteRequest } = await chrome.storage.session.get("noteRequest");
+            const noteRequest = self.lastNoteRequest || null; // a page may already have consumed the stored one
             return { reply, syncCalls, stubbed: chrome.sidePanel.open !== real, request: noteRequest };
           } finally { chrome.sidePanel.open = real; }
         }, { t: tab, bad: Boolean(fail) });
@@ -3262,9 +3273,9 @@ async function main() {
         assert(own.mode === "own", `on the TabVault page: ${JSON.stringify(own)}`);
         await appPage.waitForSelector("#dialog #note-text", { timeout: 10000 });
         await resetUi();
-        const requestBefore = await ev(() => chrome.storage.session.get("noteRequest").then((r) => r.noteRequest.at));
+        const requestBefore = await ev(() => Promise.resolve(self.lastNoteRequest ? self.lastNoteRequest.at : null));
         const priv = await quickNote({ id: webTab.id, windowId: ownWindow, url: webTab.url, status: "complete", incognito: true, title: "private" });
-        const requestAfter = await ev(() => chrome.storage.session.get("noteRequest").then((r) => r.noteRequest.at));
+        const requestAfter = await ev(() => Promise.resolve(self.lastNoteRequest ? self.lastNoteRequest.at : null));
         assert(priv.mode === "none" && requestAfter === requestBefore && (await holderState(webTab.id)) === null, `incognito: ${JSON.stringify(priv)}`);
         record("ND", "PASS", `on chrome://version the command called sidePanel.open({windowId: ${ownWindow}}) synchronously (stub) and left a panel request with no site; the ?panel=1 page opened the box on All sites with focus in the text area and saved "${fromChrome.text}" (scope ${fromChrome.scope}); a Web Store address handed the panel its site: box scoped to ${scoped.host}, saved with title "${fromStore.title}"; sidePanel.open rejecting -> mode page ("${noPanel.reply.why}"), a dashboard tab ?note= with the box focused; executeScript rejecting -> mode page ("${refused.reply.why}"), box scoped to ${refusedHost}; on the TabVault page -> mode own, its dialog opened; an incognito tab -> mode none, no request, no box.`);
       } catch (e) {
@@ -3848,7 +3859,7 @@ async function main() {
           const p = self.onActionClick(t);
           const syncCalls = calls.slice(); // before any await: a call here was made inside the gesture
           const reply = await p;
-          const { noteRequest } = await chrome.storage.session.get("noteRequest");
+          const noteRequest = self.lastNoteRequest || null; // a page may already have consumed the stored one
           return { reply, syncCalls, calls: calls.slice(), stubbed: chrome.sidePanel.open !== real, request: noteRequest || null };
         } finally { chrome.sidePanel.open = real; }
       }, { t: tab, bad: Boolean(panelFails), coldNow: Boolean(cold) });
@@ -4085,10 +4096,10 @@ async function main() {
         const waiting = await holderState(siteTab.id);
         assert(waiting && waiting.opacity === "0" && waiting.pointer === "none" && (await boxState(sitePage)) === null, `the holder while the box does not draw: ${JSON.stringify(waiting)}`);
         await appPage.evaluate(() => { const l = document.getElementById("notes-list"); if (l) l.replaceChildren(); });
-        const requestBefore = await ev(() => chrome.storage.session.get("noteRequest").then((r) => (r.noteRequest ? r.noteRequest.at : 0)));
+        const requestBefore = await ev(() => Promise.resolve(self.lastNoteRequest ? self.lastNoteRequest.at : 0));
         step = "after 8 s: the holder goes and TabVault opens at the site's notes";
         const req = await waitFor(async () => {
-          const r = await ev(() => chrome.storage.session.get("noteRequest").then((x) => x.noteRequest || null));
+          const r = await ev(() => Promise.resolve(self.lastNoteRequest || null));
           return r && r.at > requestBefore && r.kind === "show" ? r : null;
         }, { timeout: 15000, interval: 250 });
         assert(req.target === "page" && req.host === "localhost", `request: ${JSON.stringify(req)}`);
@@ -4109,6 +4120,450 @@ async function main() {
         await ev(() => { if (self.__njRestore) self.__njRestore(); }).catch(() => {});
         await clearNotes().catch(() => {});
         if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // NK. A note request is for one page and is acted on once (1.9 review). Page mode, two full
+    // pages open; a click on a noted site that cannot take the box (a loading tab) opens the Notes
+    // section in the one page the worker brings forward, never the other; the request is gone at
+    // once; Tabs chosen there and a reload within 15 s stay on Tabs.
+    // ---------------------------------------------------------------
+    if (want("NK")) {
+      let second = null;
+      let winId = null;
+      let step = "start";
+      try {
+        await resetUi();
+        await clearNotes();
+        await appPage.evaluate(() => window.TabVaultApp.saveSettings({ actionOpens: "page", notesBadge: true }));
+        const tabs = await makeWindow([`${BASE}/one.html?nk=1`]);
+        winId = tabs[0].windowId;
+        const host = new URL(BASE).hostname;
+        assert((await addNote({ text: "nk note", scope: "site", host })).ok, "noteAdd");
+        second = await context.newPage();
+        attachPageListeners(second);
+        await second.goto(`${ownPrefix}app/index.html`);
+        await second.evaluate(() => window.TabVaultApp.ready);
+        await second.evaluate(() => window.TabVaultApp.setSection("tabs"));
+        await appPage.evaluate(() => window.TabVaultApp.setSection("tabs"));
+        step = "the click asks one page";
+        const r = await ev(async (t) => { await self.loadClickCtx(); return self.onActionClick(t); }, { ...tabs[0], status: "loading" });
+        assert(r && r.did === "notes-page", `click: ${JSON.stringify(r)}`);
+        const chosenId = await ev(() => chrome.tabs.query({ url: chrome.runtime.getURL("app/index.html") + "*" }).then((ts) => (ts.find((t) => t.active) || {}).id));
+        const appId = await appPage.evaluate(() => chrome.tabs.getCurrent().then((x) => x.id));
+        const [chosen, other] = chosenId === appId ? [appPage, second] : [second, appPage];
+        await waitFor(() => chosen.evaluate(() => window.TabVaultApp.getSection() === "notes"), { timeout: 5000 });
+        await waitFor(async () => !(await ev(() => chrome.storage.session.get("noteRequest").then((x) => x.noteRequest || null))), { timeout: 5000 });
+        await new Promise((res) => setTimeout(res, 500));
+        const otherSection = await other.evaluate(() => window.TabVaultApp.getSection());
+        assert(otherSection === "tabs", `the other open page moved to ${otherSection}`);
+        step = "Tabs, then a reload within 15 s";
+        await chosen.evaluate(() => window.TabVaultApp.setSection("tabs"));
+        await chosen.reload();
+        await chosen.waitForSelector("#toolbar");
+        await chosen.evaluate(() => window.TabVaultApp.ready);
+        await new Promise((res) => setTimeout(res, 800));
+        const afterReload = await chosen.evaluate(() => ({ s: window.TabVaultApp.getSection(), stored: localStorage.getItem("tabvault.section.page") }));
+        assert(afterReload.s === "tabs" && afterReload.stored === "tabs", `after the reload: ${JSON.stringify(afterReload)}`);
+        step = "a done message removes only the request it names, never one written in the same moment";
+        const race = await ev(async () => {
+          const out = [];
+          for (let i = 0; i < 10; i++) {
+            const first = self.notesShowRequest({ target: "panel", windowId: 1 });
+            await first.stored;
+            const done = self.noteRequestDone(first.req.at + 0);
+            const second = self.notesShowRequest({ target: "page", host: "", tabId: 424242 });
+            await Promise.all([done, second.stored]);
+            const left = (await chrome.storage.session.get("noteRequest")).noteRequest || null;
+            out.push(Boolean(left && left.at === second.req.at));
+            await chrome.storage.session.remove("noteRequest");
+            await new Promise((res) => setTimeout(res, 3));
+          }
+          return out;
+        });
+        assert(race.every(Boolean), `the second request was removed by the first one's done: ${JSON.stringify(race)}`);
+        const names = await ev(() => { const out = []; for (let i = 0; i < 50; i++) out.push(self.notesShowRequest({ target: "page" }).req.at); return out; });
+        assert(new Set(names).size === names.length, `requests made in the same instant share a name: ${names.length - new Set(names).size} repeats`);
+        await ev(() => chrome.storage.session.remove("noteRequest"));
+        record("NK", "PASS", `a done message beside a second request left the second in place 10 of 10 times; the click on a loading noted tab (did ${r.did}) opened Notes in the page the worker brought forward only (the other open page stayed on ${otherSection}); the request was removed at once; Tabs chosen there and a reload within 15 s stayed on ${afterReload.s}.`);
+      } catch (e) {
+        record("NK", "FAIL", `${step}: ${e.message}`);
+      } finally {
+        if (second) await second.close().catch(() => {});
+        await clearNotes().catch(() => {});
+        if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // 1.9 scenarios: the popup (PA), the three click modes and the offer (PB), the sections (SA).
+    // Playwright cannot click the toolbar button, so the popup is its own page
+    // (app/index.html?popup=1) opened as a background tab of a fixture window: its window is that
+    // window and the tab in front of it is the fixture's active tab, as for a real popup. A
+    // real popup's size, its closing on a blur and Chrome drawing it are real-install checks.
+    // ---------------------------------------------------------------
+    const POPUP_URL = () => `${ownPrefix}app/index.html?popup=1`;
+    async function openPopupIn(windowId) {
+      const p = context.waitForEvent("page", { timeout: 10000 });
+      await ev(({ u, w }) => chrome.tabs.create({ url: u, windowId: w, active: false }), { u: POPUP_URL(), w: windowId });
+      const page = await p;
+      attachPageListeners(page);
+      await page.setViewportSize({ width: 380, height: 560 });
+      await page.waitForSelector("#toolbar");
+      await page.evaluate(() => window.TabVaultApp.ready);
+      await waitFor(() => page.evaluate(() => window.TabVaultApp.getCurrentWindowId() !== null));
+      return page;
+    }
+    const closedSoon = (page) => waitFor(() => page.isClosed(), { timeout: 5000 });
+    const activeIn = async (windowId) => (await tabsOf(windowId)).find((t) => t.active);
+    const actionState = () => ev(async () => ({ popup: await chrome.action.getPopup({}), panel: (await chrome.sidePanel.getPanelBehavior()).openPanelOnActionClick, title: await chrome.action.getTitle({}) }));
+    const setActionOpens = async (mode, extra = {}) => {
+      await appPage.evaluate((x) => window.TabVaultApp.saveSettings(x), { actionOpens: mode, ...extra });
+      await ev(() => self.applyActionBehavior().then(() => true));
+    };
+
+    if (want("PA")) {
+      let winId = null;
+      let popup = null;
+      const facts = [];
+      let step = "start";
+      try {
+        await resetUi();
+        await clearNotes();
+        const tabs = await makeWindow([`${BASE}/one.html?pa=a`, `${BASE}/two.html?pa=b`, `${BASE}/three.html?pa=c`]);
+        winId = tabs[0].windowId;
+        await ev((id) => chrome.tabs.update(id, { active: true }), tabs[1].id);
+
+        step = "open: the search is focused, this window first and open, the others collapsed";
+        popup = await openPopupIn(winId);
+        const first = await popup.evaluate(() => ({
+          layout: document.documentElement.dataset.layout, focused: document.activeElement && document.activeElement.id,
+          windows: [...document.querySelectorAll("#grid .window")].map((w) => ({ id: Number(w.dataset.window), collapsed: w.classList.contains("collapsed") })),
+          foot: !document.getElementById("popup-foot").hidden && getComputedStyle(document.getElementById("popup-foot")).display !== "none",
+          hidden: ["#btn-import", "#btn-settings", "#btn-export", "#btn-dupes", "#btn-snapshots"].filter((s) => getComputedStyle(document.querySelector(s)).display === "none"),
+          w: document.documentElement.getBoundingClientRect().width, h: document.documentElement.getBoundingClientRect().height,
+        }));
+        assert(first.layout === "popup" && first.focused === "search", `layout ${first.layout}, focus on ${first.focused}`);
+        assert(first.windows[0].id === winId && !first.windows[0].collapsed && first.windows.slice(1).every((w) => w.collapsed), `windows: ${JSON.stringify(first.windows)}`);
+        assert(first.foot && first.hidden.length === 5, `footer ${first.foot}; hidden in the popup: ${first.hidden.join(" ")}`);
+        assert(first.w === 380 && first.h === 560, `size ${first.w}x${first.h}`);
+        facts.push(`opened ${first.w}x${first.h}, search focused, window ${winId} first and open, ${first.windows.length - 1} others collapsed; import, settings, export, duplicates and snapshots left to the full page`);
+
+        step = "type to search, Enter switches to the first match and the popup closes";
+        await popup.keyboard.type("pa=c");
+        await waitFor(() => popup.evaluate(() => [...document.querySelectorAll("#grid .tab")].filter((r) => r.offsetParent).length === 1));
+        await popup.keyboard.press("Enter").catch(() => {}); // the popup closes under its own key press
+        await closedSoon(popup);
+        assert((await activeIn(winId)).id === tabs[2].id, "Enter did not switch to the match");
+        facts.push("typed pa=c: one row; Enter switched to it and the popup closed");
+
+        step = "arrows move, Enter switches to the row under the cursor";
+        popup = await openPopupIn(winId);
+        await popup.keyboard.type("pa=");
+        await popup.keyboard.press("ArrowDown");
+        await popup.keyboard.press("ArrowDown");
+        const cursor = await popup.evaluate(() => Number((document.querySelector("#grid .tab.cursor") || {}).dataset.tab));
+        assert(cursor === tabs[1].id, `the cursor is on ${cursor}, expected the second row ${tabs[1].id}`);
+        await popup.keyboard.press("Enter").catch(() => {}); // the popup closes under its own key press
+        await closedSoon(popup);
+        assert((await activeIn(winId)).id === tabs[1].id, "Enter on the cursor did not switch to it");
+        facts.push("ArrowDown twice then Enter switched to the second row");
+
+        step = "Esc closes the popup";
+        popup = await openPopupIn(winId);
+        await popup.keyboard.press("Escape").catch(() => {});
+        await closedSoon(popup);
+        facts.push("Esc closed it");
+
+        step = "the popup leaves d (duplicates) and Shift+S (save and close) to the full page";
+        popup = await openPopupIn(winId);
+        await popup.keyboard.press("ArrowDown");
+        await popup.keyboard.press("d");
+        await popup.keyboard.press("Shift+S");
+        await new Promise((res) => setTimeout(res, 400));
+        assert(await popup.$eval("#dialog-backdrop", (n) => n.hidden), "a key opened a full-page-only dialog in the popup");
+        facts.push("d and Shift+S did nothing in the popup");
+
+        step = "ticks and the action bar: group, move to a new window, close";
+        const tick = (id) => popup.click(`#grid .tab[data-tab="${id}"] input[type=checkbox]`);
+        await tick(tabs[0].id);
+        await tick(tabs[2].id);
+        await popup.waitForSelector("#selbar:not([hidden])");
+        const bar = await popup.evaluate(() => [...document.querySelectorAll("#selbar button")].filter((b) => b.offsetParent !== null && getComputedStyle(b).display !== "none").map((b) => b.id || b.textContent.trim()));
+        assert(["move-btn", "sel-group", "sel-discard", "sel-close"].every((id) => bar.includes(id)) && !bar.includes("sel-pin") && !bar.includes("sel-snooze") && !bar.includes("shelf-btn"), `bar: ${bar.join(" ")}`);
+        await popup.click("#sel-group");
+        await waitFor(async () => { const ts = await tabsOf(winId); const a = ts.find((t) => t.id === tabs[0].id), c = ts.find((t) => t.id === tabs[2].id); return a.groupId !== -1 && a.groupId === c.groupId; }, { timeout: 5000 });
+        await popup.click("#move-btn");
+        // A real popup dies the moment the new window takes the focus: this one closes itself the
+        // moment the new window exists, and every ticked tab must still end up in the new window.
+        await popup.evaluate(() => chrome.windows.onCreated.addListener(() => window.close()));
+        await popup.click('#move-menu button[data-target="new"]', { noWaitAfter: true }).catch(() => {});
+        await closedSoon(popup);
+        const moved = await waitFor(async () => { const all = await ev(() => chrome.tabs.query({})); const a = all.find((t) => t.id === tabs[0].id), c = all.find((t) => t.id === tabs[2].id); return a && c && a.windowId !== winId && a.windowId === c.windowId ? a.windowId : null; }, { timeout: 8000 });
+        popup = await openPopupIn(moved);
+        await popup.click(`#grid .tab[data-tab="${tabs[0].id}"] input[type=checkbox]`);
+        await popup.click(`#grid .tab[data-tab="${tabs[2].id}"] input[type=checkbox]`);
+        await popup.waitForSelector("#selbar:not([hidden])");
+        await popup.click("#sel-close");
+        await waitFor(async () => { const all = await ev(() => chrome.tabs.query({})); return !all.some((t) => t.id === tabs[0].id || t.id === tabs[2].id); }, { timeout: 5000 });
+        await popup.keyboard.press("Escape").catch(() => {});
+        await closedSoon(popup).catch(() => {});
+        facts.push(`the bar showed ${bar.join(", ")}; Group grouped both, Move to New window moved both to window ${moved} though the popup was closed the instant it was clicked, Close (from a popup of that window) closed them (Discard is the page's own button; not pressed: chrome.tabs.discard crashes this Chromium, e2e README)`);
+
+        step = "a noted site: its notes on top, and the field adds one";
+        const hostNow = new URL(BASE).hostname;
+        const r = await addNote({ text: "a note for the popup", scope: "site", host: hostNow });
+        assert(r && r.ok, `noteAdd: ${JSON.stringify(r)}`);
+        popup = await openPopupIn(winId);
+        await popup.waitForSelector("#site-notes:not([hidden]) .snote");
+        const shown = await popup.evaluate(() => ({ host: document.querySelector("#site-notes .shost .mono").textContent, notes: [...document.querySelectorAll("#site-notes .snote")].map((n) => n.firstChild.textContent) }));
+        assert(shown.host === hostNow && shown.notes.length === 1 && shown.notes[0] === "a note for the popup", `site notes: ${JSON.stringify(shown)}`);
+        await popup.fill("#site-note-text", "written in the popup");
+        await popup.press("#site-note-text", "Enter");
+        const written = await waitFor(async () => (await notesList()).find((n) => n.text === "written in the popup") || null, { timeout: 5000 });
+        const frontTitle = (await activeIn(winId)).title;
+        assert(written.scope === "site" && written.host === hostNow && written.title === frontTitle, `the note: ${JSON.stringify(written)}`);
+        // The Quick note holder is the only thing TabVault ever adds to a page's document element.
+        const injected = await ev((id) => chrome.scripting.executeScript({ target: { tabId: id }, func: () => document.documentElement.children.length }).then((x) => x[0].result).catch(() => -1), (await activeIn(winId)).id);
+        assert(injected === 2, `the page's document element holds ${injected} children, not head and body`);
+        await popup.keyboard.press("Escape").catch(() => {});
+        await closedSoon(popup).catch(() => {});
+        await appPage.evaluate(() => window.TabVaultApp.saveSettings({ notesBadge: false }));
+        popup = await openPopupIn(winId);
+        await new Promise((res) => setTimeout(res, 400));
+        assert(await popup.$eval("#site-notes", (n) => n.hidden), "the site notes show with the notes count turned off");
+        await popup.keyboard.press("Escape").catch(() => {});
+        await closedSoon(popup).catch(() => {});
+        await appPage.evaluate(() => window.TabVaultApp.saveSettings({ notesBadge: true }));
+        facts.push(`on ${hostNow} the popup showed its note on top; Enter in its field saved a site note with the tab's title "${frontTitle}"; nothing was put on the page; with the notes count off, no notes on top`);
+
+        step = "the sections: the switcher, and the popup remembers its own";
+        popup = await openPopupIn(winId);
+        await popup.click("#sec-recent");
+        const remembered = await popup.evaluate(() => localStorage.getItem("tabvault.section.popup"));
+        await popup.keyboard.press("Escape").catch(() => {});
+        await popup.evaluate(() => window.close()).catch(() => {});
+        await closedSoon(popup).catch(() => {});
+        popup = await openPopupIn(winId);
+        const again = await popup.evaluate(() => window.TabVaultApp.getSection());
+        const pageKept = await appPage.evaluate(() => window.TabVaultApp.getSection());
+        assert(remembered === "recent" && again === "recent" && pageKept === "tabs", `popup ${remembered} then ${again}; the page ${pageKept}`);
+        await popup.evaluate(() => window.TabVaultApp.setSection("tabs"));
+        facts.push("Recently closed chosen in the popup stayed for the next popup and did not move the page");
+
+        step = "Open TabVault: the full page comes to the front and the popup closes";
+        const appTab = await appPage.evaluate(() => chrome.tabs.getCurrent().then((x) => x.id));
+        await popup.click("#popup-page", { noWaitAfter: true }).catch(() => {});
+        await closedSoon(popup);
+        await waitFor(async () => (await ev((id) => chrome.tabs.get(id), appTab)).active, { timeout: 5000 });
+        const pages = await ev(() => chrome.tabs.query({ url: chrome.runtime.getURL("app/index.html") + "*" }).then((ts) => ts.length));
+        facts.push(`Open TabVault brought the existing page (tab ${appTab}) to the front, ${pages} TabVault tab open, and closed the popup`);
+        record("PA", "PASS", facts.join("; ") + ".");
+      } catch (e) {
+        record("PA", "FAIL", `${step}: ${e.message}`);
+      } finally {
+        if (popup && !popup.isClosed()) await popup.close().catch(() => {});
+        await clearNotes().catch(() => {});
+        await appPage.evaluate(() => window.TabVaultApp.saveSettings({ notesBadge: true })).catch(() => {});
+        if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
+        const extra = await ev(() => chrome.windows.getAll({ populate: true })).catch(() => []);
+        for (const w of extra) if (w.tabs.some((t) => String(t.url).includes("?pa="))) await ev((id) => chrome.windows.remove(id), w.id).catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    // PC. Move to New window when a ticked tab closed meanwhile (1.9 review): the worker keeps the
+    // tabs that still exist and moves them all; the first is never left alone.
+    if (want("PC")) {
+      let winId = null;
+      try {
+        await resetUi();
+        const tabs = await makeWindow([`${BASE}/one.html?pc=a`, `${BASE}/two.html?pc=b`, `${BASE}/three.html?pc=c`, `${BASE}/one.html?pc=d`]);
+        winId = tabs[0].windowId;
+        await ev((id) => chrome.tabs.remove(id), tabs[1].id);
+        const r = await appPage.evaluate((ids) => chrome.runtime.sendMessage({ type: "moveToNewWindow", tabIds: ids, incognito: false }), [tabs[0].id, tabs[1].id, tabs[2].id]);
+        const all = await ev(() => chrome.tabs.query({}));
+        const a = all.find((t) => t.id === tabs[0].id), c = all.find((t) => t.id === tabs[2].id);
+        assert(r && r.ok && r.moved === 2, `reply: ${JSON.stringify(r)}`);
+        assert(a && c && a.windowId === c.windowId && a.windowId !== winId, `a in ${a && a.windowId}, c in ${c && c.windowId}, the old window ${winId}`);
+        await ev((id) => chrome.windows.remove(id), a.windowId).catch(() => {});
+        record("PC", "PASS", `three ticked tabs, the second closed before the move: the reply said ${r.moved} moved, and both live tabs are together in window ${a.windowId}.`);
+      } catch (e) {
+        record("PC", "FAIL", e.message);
+      } finally {
+        if (winId !== null) await ev((id) => chrome.windows.remove(id), winId).catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    if (want("PB")) {
+      const facts = [];
+      let step = "start";
+      try {
+        await resetUi();
+        step = "the three modes never claim the click together";
+        const seen = {};
+        for (const mode of ["popup", "panel", "page", "popup", "page"]) {
+          await setActionOpens(mode);
+          const s = await actionState();
+          seen[mode] = s;
+          const popupSet = s.popup.endsWith("app/index.html?popup=1");
+          if (mode === "popup") assert(popupSet && s.panel === false && s.title === "Open TabVault", `popup: ${JSON.stringify(s)}`);
+          if (mode === "panel") assert(s.popup === "" && s.panel === true && s.title === "Open TabVault side panel", `panel: ${JSON.stringify(s)}`);
+          if (mode === "page") assert(s.popup === "" && s.panel === false && s.title === "Open TabVault", `page: ${JSON.stringify(s)}`);
+        }
+        facts.push(`popup: getPopup ${seen.popup.popup.replace(ownPrefix, "")} with open-on-click off; panel: no popup, open-on-click on; page: neither (through popup, panel, page, popup, page)`);
+
+        step = "the Settings row offers the popup";
+        await openMenuItem("#btn-settings");
+        await appPage.waitForSelector("#dialog #action-opens");
+        const options = await appPage.$eval("#dialog #action-opens", (sel) => [...sel.options].map((o) => `${o.value}:${o.textContent}`));
+        assert(options.join() === "popup:Popup,page:Full page,panel:Side panel", `options ${options.join()}`);
+        await resetUi();
+
+        step = "a click that reaches the worker in popup mode never does nothing";
+        await setActionOpens("popup");
+        const win = await anyNormalWindowId();
+        const front = await activeIn(win);
+        // As right after a browser start: no popup set yet, and a worker the click has just woken.
+        const click = await ev(async (t) => { await chrome.action.setPopup({ popup: "" }); self.coldClickCtx(); return self.onActionClick(t); }, { ...front, url: "https://example.org/", status: "complete" });
+        assert(click && click.ok && click.did === "popup", `click: ${JSON.stringify(click)}`);
+        assert((await actionState()).popup.endsWith("app/index.html?popup=1"), "the popup is not set after that click");
+        facts.push(`a click the worker got in popup mode (popup not set yet): ${click.did}${click.why ? ` (${click.why})` : ""}`);
+        await appPage.bringToFront();
+
+        step = "an install from before 1.9: its click kept, the popup offered once";
+        await ev(async () => {
+          const { settings = {} } = await chrome.storage.local.get("settings");
+          const old = { ...settings };
+          for (const k of ["actionOpens", "popupOffer", "actionVersion"]) delete old[k];
+          old.idleRulesVersion = 1;
+          await chrome.storage.local.set({ settings: old });
+          await self.migrateSettings();
+          await self.applyActionBehavior();
+        });
+        const migrated = await ev(() => chrome.storage.local.get("settings").then((r) => r.settings));
+        const after = await actionState();
+        assert(migrated.actionOpens === "page" && migrated.popupOffer === "pending" && migrated.actionVersion === 1, `migrated: ${JSON.stringify({ a: migrated.actionOpens, o: migrated.popupOffer, v: migrated.actionVersion })}`);
+        assert(after.popup === "" && after.panel === false, `after the migration: ${JSON.stringify(after)}`);
+        await appPage.waitForSelector("#offer:not([hidden])", { timeout: 5000 });
+        const line = await appPage.$eval("#offer", (n) => n.textContent);
+        assert(line.includes("popup") && line.includes("Keep the full page"), `the line: ${line}`);
+        await appPage.click("#offer-switch");
+        await waitFor(async () => (await ev(() => chrome.storage.local.get("settings").then((r) => r.settings.actionOpens))) === "popup", { timeout: 5000 });
+        await ev(() => self.applyActionBehavior().then(() => true));
+        const switched = await actionState();
+        const doneNow = await ev(() => chrome.storage.local.get("settings").then((r) => r.settings.popupOffer));
+        assert(switched.popup.endsWith("app/index.html?popup=1") && doneNow === "done" && (await appPage.$eval("#offer", (n) => n.hidden)), `after Use the popup: ${JSON.stringify(switched)} offer ${doneNow}`);
+        await ev(() => self.migrateSettings());
+        assert((await ev(() => chrome.storage.local.get("settings").then((r) => r.settings.popupOffer))) === "done", "the migration ran twice");
+        facts.push(`a 1.8.1 store without the key became page with the offer pending, no popup set; the page showed "${line.trim()}"; Use the popup set the popup and closed the offer; the migration did not run again`);
+
+        step = "Keep: nothing changes";
+        await appPage.evaluate(() => window.TabVaultApp.saveSettings({ actionOpens: "panel", popupOffer: "pending" }));
+        await appPage.waitForSelector("#offer:not([hidden])", { timeout: 5000 });
+        const keepLabel = await appPage.$eval("#offer-keep", (n) => n.textContent);
+        await appPage.click("#offer-keep");
+        await waitFor(async () => (await ev(() => chrome.storage.local.get("settings").then((r) => r.settings.popupOffer))) === "done", { timeout: 5000 });
+        const kept = await ev(() => chrome.storage.local.get("settings").then((r) => r.settings.actionOpens));
+        assert(keepLabel === "Keep the side panel" && kept === "panel", `keep: ${keepLabel}, ${kept}`);
+        facts.push(`for a side panel user the line read "${keepLabel}" and kept the panel`);
+
+        step = "a fresh install opens the popup and is offered nothing";
+        await ev(async () => { await chrome.storage.local.set({ settings: {} }); await self.migrateSettings("install"); });
+        const fresh = await ev(() => chrome.storage.local.get("settings").then((r) => r.settings));
+        assert(fresh.actionVersion === 1 && !("actionOpens" in fresh) && !("popupOffer" in fresh), `fresh: ${JSON.stringify(fresh)}`);
+        await ev(() => self.applyActionBehavior().then(() => true));
+        assert((await actionState()).popup.endsWith("app/index.html?popup=1"), "a fresh install has no popup");
+        facts.push("an empty store got only actionVersion and the popup");
+        record("PB", "PASS", facts.join("; ") + ".");
+      } catch (e) {
+        record("PB", "FAIL", `${step}: ${e.message}`);
+      } finally {
+        await setActionOpens("page", { popupOffer: "done" }).catch(() => {});
+        await appPage.bringToFront().catch(() => {});
+        await resetUi().catch(() => {});
+      }
+    }
+
+    if (want("SA")) {
+      const facts = [];
+      let step = "start";
+      let other = null;
+      try {
+        await resetUi();
+        step = "the keys 1 2 3 and the arrows in the switcher";
+        await appPage.click("#counts");
+        const sectionNow = () => appPage.evaluate(() => ({ s: window.TabVaultApp.getSection(), root: document.documentElement.dataset.section, ph: document.getElementById("search").placeholder, grid: getComputedStyle(document.getElementById("grid")).display }));
+        await appPage.keyboard.press("2");
+        const two = await sectionNow();
+        await appPage.keyboard.press("3");
+        const three = await sectionNow();
+        await appPage.keyboard.press("1");
+        const one = await sectionNow();
+        assert(two.s === "notes" && two.root === "notes" && two.grid === "none" && two.ph === "Search notes", `2: ${JSON.stringify(two)}`);
+        assert(three.s === "recent" && three.ph === "Search recently closed tabs", `3: ${JSON.stringify(three)}`);
+        assert(one.s === "tabs" && one.grid !== "none", `1: ${JSON.stringify(one)}`);
+        await appPage.focus("#sec-tabs");
+        await appPage.keyboard.press("ArrowRight");
+        const arrowed = await appPage.evaluate(() => ({ s: window.TabVaultApp.getSection(), focus: document.activeElement.id }));
+        await appPage.keyboard.press("ArrowLeft");
+        await appPage.keyboard.press("ArrowLeft");
+        const wrapped = await appPage.evaluate(() => window.TabVaultApp.getSection());
+        assert(arrowed.s === "notes" && arrowed.focus === "sec-notes" && wrapped === "recent", `arrows: ${JSON.stringify(arrowed)} then ${wrapped}`);
+        facts.push("2, 3 and 1 showed Notes, Recently closed and Tabs (the grid hidden outside Tabs, the search box named after the section); in the switcher ArrowRight went to Notes and ArrowLeft wrapped to Recently closed");
+
+        step = "the palette, settings and snapshots are as many clicks away from any section";
+        await appPage.keyboard.press("Alt+k");
+        await appPage.waitForSelector("#palette-backdrop:not([hidden])");
+        await appPage.keyboard.press("Escape");
+        await openMenuItem("#btn-settings");
+        await appPage.waitForSelector("#dialog #action-opens");
+        await resetUi();
+        await appPage.evaluate(() => window.TabVaultApp.setSection("notes"));
+        await appPage.click("#btn-snapshots");
+        await appPage.waitForSelector("#dialog-backdrop:not([hidden])");
+        await resetUi();
+        facts.push("from Recently closed Alt+K opened the palette and the menu's Settings its dialog; from Notes Snapshots opened in one click");
+
+        step = "the section is remembered by the page";
+        await appPage.evaluate(() => window.TabVaultApp.setSection("recent"));
+        const storedBefore = await appPage.evaluate(() => ({ stored: localStorage.getItem("tabvault.section.page"), url: location.href }));
+        await appPage.reload();
+        await appPage.waitForSelector("#toolbar");
+        await appPage.evaluate(() => window.TabVaultApp.ready);
+        const back = await appPage.evaluate(() => window.TabVaultApp.getSection());
+        assert(back === "recent", `after a reload: ${back} (stored before: ${JSON.stringify(storedBefore)}, now: ${await appPage.evaluate(() => localStorage.getItem("tabvault.section.page"))})`);
+        await appPage.evaluate(() => window.TabVaultApp.setSection("tabs"));
+        facts.push("Recently closed came back after a reload");
+
+        step = "deep links, and the panel's narrow layout";
+        other = await context.newPage();
+        attachPageListeners(other);
+        await other.setViewportSize({ width: 400, height: 800 });
+        await other.goto(`${ownPrefix}app/index.html?panel=1&section=notes`);
+        await other.evaluate(() => window.TabVaultApp.ready);
+        const panel = await other.evaluate(() => ({ s: window.TabVaultApp.getSection(), layout: document.documentElement.dataset.layout, nav: document.getElementById("sections").getBoundingClientRect().height > 0, scroll: document.documentElement.scrollWidth <= 400 }));
+        assert(panel.s === "notes" && panel.layout === "panel" && panel.nav && panel.scroll, `panel: ${JSON.stringify(panel)}`);
+        const panelStored = await other.evaluate(() => localStorage.getItem("tabvault.section.panel"));
+        await other.goto(`${ownPrefix}app/index.html?section=bogus`);
+        await other.evaluate(() => window.TabVaultApp.ready);
+        const bogus = await other.evaluate(() => window.TabVaultApp.getSection());
+        assert(bogus === "tabs", `a bad link: ${bogus}`);
+        facts.push(`?panel=1&section=notes opened the panel layout on Notes with no sideways scroll at 400 px (remembered for the panel: ${panelStored}); ?section=bogus fell back to Tabs`);
+        record("SA", "PASS", facts.join("; ") + ".");
+      } catch (e) {
+        record("SA", "FAIL", `${step}: ${e.message}`);
+      } finally {
+        if (other) await other.evaluate(() => localStorage.removeItem("tabvault.section.panel")).catch(() => {});
+        if (other) await other.close().catch(() => {});
         await appPage.bringToFront().catch(() => {});
         await resetUi().catch(() => {});
       }

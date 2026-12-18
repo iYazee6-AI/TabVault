@@ -217,6 +217,10 @@
     :root[data-layout="panel"] .tab .domain { display: none; }
     :root[data-layout="panel"] #selbar { bottom: 0; width: 100%; justify-content: center; border-radius: 10px 10px 0 0; padding: 6px 8px; }
     :root[data-layout="panel"] #hints { display: none; }
+    :root[data-layout="panel"] #sections { padding: 0 4px; }
+    :root[data-layout="panel"] #sections .sec { padding: 6px 8px 5px; }
+    :root[data-layout="panel"] #sections .skey { display: none; }
+    :root[data-layout="panel"] .rrow .domain { display: none; }
     /* == hints == */
     #hints { flex: none; padding: 6px 16px; background: var(--g2); border-top: 1px solid var(--l); color: var(--t2); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #hints kbd { font-size: 10.5px; }
@@ -292,14 +296,85 @@
     #dialog .crow .domain { color: var(--t2); }
     #toast { position: fixed; bottom: 96px; left: 50%; transform: translateX(-50%); z-index: 30; background: var(--t); color: var(--g); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
     #toast.on { opacity: 1; }
+    /* == sections (1.9): Tabs, Notes, Recently closed == */
+    /* One switcher under the header, the same in the page, the side panel and the popup. The page
+       shows one section at a time (:root[data-section]); nothing is removed, only placed. */
+    #sections { display: flex; align-items: stretch; gap: 2px; padding: 0 12px; background: var(--g2); border-bottom: 1px solid var(--l); position: relative; z-index: 2; }
+    #sections .sec { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px 6px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--t2); font-weight: 500; white-space: nowrap; }
+    #sections .sec:hover { background: transparent; color: var(--t); }
+    #sections .sec[aria-selected="true"] { color: var(--t); border-bottom-color: var(--p); }
+    #sections .sec:focus-visible { outline-offset: -2px; }
+    #sections .scount { font: 500 11px var(--mono); font-synthesis: none; color: var(--t2); font-variant-numeric: tabular-nums; }
+    #sections .sec[aria-selected="true"] .scount { color: var(--pText); }
+    #sections .skey { margin-left: auto; align-self: center; color: var(--t2); font-size: 11px; }
+    :root:not([data-section="tabs"]) :is(#grid, #shelves, #snoozed, #selbar, #tidy-bar) { display: none !important; }
+    :root:not([data-section="notes"]) :is(#notes, #notes-empty) { display: none !important; }
+    :root:not([data-section="recent"]) :is(#recent, #recent-empty) { display: none !important; }
+    :root[data-section] #notes, :root[data-section] #recent { margin-top: 0; }
+    .stitle { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 2px 6px; font: 600 13px var(--sans); }
+    .sempty { margin: 48px auto; max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--t2); text-align: center; }
+    .sempty p { margin: 0; }
+    #recent .roff { flex: none; font-size: 11px; color: var(--t2); }
+    #recent-list[data-all] { max-height: none; }
+    #notes-list[data-all] { max-height: none; }
+    /* == offer (1.9): the one line "the button can open a popup now" == */
+    #offer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; padding: 8px 12px; background: var(--pSoft); color: var(--pText); border-radius: 8px; font-weight: 500; }
+    #offer[hidden] { display: none; }
+    #offer span { flex: 1; min-width: 200px; }
+    #offer button { padding: 2px 10px; font-size: 12px; }
+    #offer button:not(.primary) { background: transparent; color: var(--pText); border-color: color-mix(in srgb, var(--pText) 35%, transparent); }
+    /* == popup (1.9): the same page in the toolbar button's popup, 380 by 560 == */
+    #site-notes, #popup-foot { display: none; }
+    :root[data-layout="popup"] { --row: 26px; }
+    :root[data-layout="popup"], :root[data-layout="popup"] body { width: 380px; height: 560px; }
+    :root[data-layout="popup"] #toolbar { padding: 8px 10px; gap: 6px; flex-wrap: nowrap; }
+    :root[data-layout="popup"] #toolbar .brand { margin-right: 0; }
+    :root[data-layout="popup"] #toolbar .brand .brand-name, :root[data-layout="popup"] :is(#counts, #btn-dupes, #btn-snapshots, #hints) { display: none; }
+    :root[data-layout="popup"] .search-wrap { min-width: 0; max-width: none; }
+    :root[data-layout="popup"] #search { padding-block: 5px; padding-right: 8px; }
+    :root[data-layout="popup"] .search-wrap kbd { display: none; }
+    :root[data-layout="popup"] #sections { padding: 0 6px; }
+    :root[data-layout="popup"] #sections .sec { padding: 6px 8px 5px; font-size: 12px; }
+    :root[data-layout="popup"] #sections .skey { display: none; }
+    :root[data-layout="popup"] #main { padding: 8px; }
+    :root[data-layout="popup"] #grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    :root[data-layout="popup"] .tab .domain { max-width: 30%; }
+    :root[data-layout="popup"] .tab { padding-left: 8px; }
+    :root[data-layout="popup"] .whead { padding: 4px 6px; }
+    /* Only what a popup can finish before it closes: no rename, bookmark, snooze, save and close, shelf or pin here (Open TabVault has them). */
+    :root[data-layout="popup"] :is(.whead [aria-label="Rename window"], .whead [aria-label="Save and close window"], .bm-save, .g-snooze, .ghead [aria-label="Rename group"], #sel-pin, #sel-bookmark, #sel-snooze, #selbar .menu-wrap:has(#shelf-btn)) { display: none; }
+    :root[data-layout="popup"] :is(#btn-palette, #btn-tidy, #btn-group-rules, #btn-focus, #btn-export, #btn-import, #btn-bookmarks, #btn-settings, #btn-panel) { display: none; }
+    :root[data-layout="popup"] #selbar { bottom: 0; width: 100%; justify-content: center; border-radius: 10px; padding: 6px 8px; gap: 4px; }
+    :root[data-layout="popup"] #selbar button { padding: 3px 8px; }
+    :root[data-layout="popup"] .nrow { flex-direction: column; gap: 6px; padding: 8px 10px; }
+    :root[data-layout="popup"] .nacts { justify-content: flex-start; }
+    :root[data-layout="popup"] .ntext { font-size: 13px; }
+    :root[data-layout="popup"] .rrow .domain { display: none; }
+    :root[data-layout="popup"] #offer span { min-width: 0; flex-basis: 100%; }
+    :root[data-layout="popup"] #toast { bottom: 64px; max-width: 340px; }
+    :root[data-layout="popup"] #dialog { padding: 14px; }
+    /* The site in front's own notes, on top of the popup (the 1.8.1 click's rule, kept inside the popup). */
+    :root[data-layout="popup"] #site-notes:not([hidden]) { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; padding: 8px 10px 10px; background: var(--g2); border: 1px solid var(--p); border-radius: 10px; }
+    :root[data-layout="popup"][data-section="notes"] #site-notes { display: none; }
+    #site-notes .shost { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+    #site-notes .shost .mono { font-size: 12.5px; }
+    #site-notes .shost .ncount { margin-left: auto; font-weight: 400; font-size: 11px; color: var(--t2); }
+    #site-notes .snote { padding: 6px 8px; background: var(--g); border-radius: 6px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #site-notes .snote .nmeta { display: block; margin-top: 2px; font-size: 11px; color: var(--t2); white-space: normal; }
+    #site-notes textarea { width: 100%; resize: none; font: 400 13px/1.4 var(--sans); }
+    #site-notes .srow { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--t2); }
+    #site-notes .srow span { flex: 1; }
+    #site-notes button.small { padding: 1px 8px; font-size: 12px; }
+    :root[data-layout="popup"] #popup-foot { flex: none; display: flex; gap: 8px; padding: 8px 10px; background: var(--g2); border-top: 1px solid var(--l); }
+    #popup-foot button { flex: 1; }
     /* == end == */
   </style>
 </head>
 <body>
   <header id="toolbar">
-    <span class="brand"><img src="../icons/icon48.png" alt="">TabVault</span>
+    <span class="brand"><img src="../icons/icon48.png" alt=""><span class="brand-name">TabVault</span></span>
     <div class="search-wrap">
-      <input type="search" id="search" placeholder="Search tabs and notes" aria-label="Search tabs and notes" autocomplete="off" />
+      <input type="search" id="search" placeholder="Search tabs" aria-label="Search tabs" autocomplete="off" />
       <kbd aria-hidden="true">/</kbd>
     </div>
     <span id="counts" aria-live="polite"></span>
@@ -310,6 +385,7 @@
       <div id="more-menu" class="menu" role="menu" hidden>
         <button id="btn-palette" type="button" role="menuitem">Command palette <kbd>Alt+K</kbd></button>
         <button id="btn-panel" type="button" role="menuitem">Open in side panel</button>
+        <button id="btn-page" type="button" role="menuitem" hidden>Open TabVault in a full page</button>
         <button id="btn-note" type="button" role="menuitem">New note <kbd data-command="quick-note">Alt+N</kbd></button>
         <button id="btn-tidy" type="button" role="menuitem">Tidy now</button>
         <button id="btn-group-rules" type="button" role="menuitem">Group rules</button>
@@ -324,17 +400,27 @@
     </div>
     <input type="file" id="import-file" accept="application/json,.json,.md,.markdown,.txt,text/markdown,text/plain" hidden />
   </header>
+  <nav id="sections" role="tablist" aria-label="Sections">
+    <button type="button" class="sec" role="tab" id="sec-tabs" data-section="tabs" aria-controls="main" aria-selected="true">Tabs <span class="scount" id="sec-tabs-count"></span></button>
+    <button type="button" class="sec" role="tab" id="sec-notes" data-section="notes" aria-controls="main" aria-selected="false" tabindex="-1">Notes <span class="scount" id="sec-notes-count"></span></button>
+    <button type="button" class="sec" role="tab" id="sec-recent" data-section="recent" aria-controls="main" aria-selected="false" tabindex="-1">Recently closed <span class="scount" id="sec-recent-count"></span></button>
+    <span class="skey" aria-hidden="true"><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></span>
+  </nav>
   <main id="main">
+    <div id="offer" role="status" hidden><span id="offer-text">New in 1.9: the TabVault button can open a small popup under it, to search and switch tabs.</span><button id="offer-switch" type="button" class="primary">Use the popup</button><button id="offer-keep" type="button">Keep the full page</button></div>
+    <div id="site-notes" aria-label="This site's notes" hidden></div>
     <div id="focus-bar" role="status" hidden><span id="focus-text"></span><button id="focus-lift" type="button" class="small">Lift the focus</button></div>
     <div id="tidy-bar" role="status" hidden><span id="tidy-text">Your weekly tidy is ready: a calm look at what has gone stale.</span><button id="tidy-open" type="button" class="small">Open tidy</button><button id="tidy-later" type="button" class="small">Not now</button></div>
     <div id="grid"></div>
     <section id="recent" aria-label="Recently closed" hidden>
       <div class="rhead">
-        <button id="recent-toggle" type="button" class="icon rtoggle" aria-expanded="false" aria-controls="recent-list" title="Show recently closed tabs" aria-label="Show recently closed tabs"><span class="caret">▸</span> Recently closed <span id="recent-count" class="mono"></span></button>
+        <h2 class="stitle">Recently closed <span id="recent-count" class="mono"></span></h2>
+        <span id="recent-off" class="roff" hidden>Not recording new ones <button id="recent-on" type="button" class="small">Turn on</button></span>
         <button id="recent-clear" type="button" class="small" title="Forget every recently closed tab" aria-label="Forget every recently closed tab">Clear</button>
       </div>
-      <div id="recent-list" hidden></div>
+      <div id="recent-list" data-all></div>
     </section>
+    <div id="recent-empty" class="sempty" hidden><p id="recent-empty-text">No closed tabs yet. A tab you close shows here, so you can open it again.</p></div>
     <section id="shelves" aria-label="Shelves" hidden>
       <div class="rhead">
         <button id="shelves-toggle" type="button" class="icon rtoggle" aria-expanded="false" aria-controls="shelves-list" title="Show shelves" aria-label="Show shelves"><span class="caret">▸</span> Shelves <span id="shelves-count" class="mono"></span></button>
@@ -349,11 +435,12 @@
     </section>
     <section id="notes" aria-label="Notes" hidden>
       <div class="rhead">
-        <button id="notes-toggle" type="button" class="icon rtoggle" aria-expanded="false" aria-controls="notes-list" title="Show notes" aria-label="Show notes"><span class="caret">▸</span> Notes <span id="notes-count" class="mono"></span></button>
+        <h2 class="stitle">Notes <span id="notes-count" class="mono"></span></h2>
         <button id="notes-new" type="button" class="small" title="Write a note for a site or for all sites">New note</button>
       </div>
-      <div id="notes-list" hidden></div>
+      <div id="notes-list" data-all></div>
     </section>
+    <div id="notes-empty" class="sempty" hidden><p>No notes yet. Write one for a site, or for every site.</p><button id="notes-empty-new" type="button" class="primary">New note</button></div>
     <div id="selbar" role="toolbar" aria-label="Selected tabs" hidden>
       <span id="selcount" class="mono"></span>
       <div class="menu-wrap up">
@@ -374,6 +461,7 @@
     </div>
   </main>
   <footer id="hints" aria-label="Keyboard shortcuts"></footer>
+  <footer id="popup-foot"><button id="popup-page" type="button">Open TabVault</button><button id="popup-panel" type="button">Open in side panel</button></footer>
   <div id="dialog-backdrop" hidden><div id="dialog" role="dialog" aria-modal="true"></div></div>
   <div id="palette-backdrop" hidden>
     <div id="palette" role="dialog" aria-modal="true" aria-label="Command palette">
@@ -406,6 +494,7 @@
   <script src="../lib/group-rules.js"></script>
   <script src="../lib/tidy.js"></script>
   <script src="../lib/notes.js"></script>
+  <script src="../lib/sections.js"></script>
   <script src="app.js"></script>
   <script src="dialogs.js"></script>
   <script src="bookmarks.js"></script>
