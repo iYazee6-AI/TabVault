@@ -3,6 +3,48 @@
 TabVault's releases, newest first, written for the person who uses it. The
 decision log with the details is `docs/HISTORY.md`.
 
+## 1.9.0 — 2026-12-18 "Popup and sections"
+
+The TabVault button can now open a small popup right under it, and the
+TabVault page is split into three sections: Tabs, Notes and Recently closed.
+
+- **A popup under the button.** Click the TabVault button and a small window
+  opens under it with the search box ready: type, and your open tabs are
+  filtered as you type. The tabs of the window you are in come first; your
+  other windows are folded below (click one to open it). Arrows move, Enter
+  goes to the tab (and its window), Esc closes the popup. Tick a few tabs
+  and a small bar offers Move to, Group, Discard and Close, the same actions
+  as on the page. "Open TabVault" and "Open in side panel" are always at the
+  bottom.
+- **Your notes are in the popup.** On a site you wrote notes for, the popup
+  shows that site's notes at the top, with a field to add one more (Enter
+  saves). Nothing is put on the web page for this.
+- **If you already had TabVault, nothing changes by itself.** Your button
+  keeps doing what it did (the full page, or the side panel if you chose
+  it). The TabVault page shows one line, "New in 1.9: the TabVault button
+  can open a small popup under it", with **Use the popup** and **Keep the
+  full page** (or **Keep the side panel**). You can change it any time in
+  Settings, Toolbar button opens: Popup, Full page or Side panel. A new
+  install starts with the popup.
+- **Three sections on the page.** Under the search box: **Tabs** (your
+  windows, as before, with Shelves and Snoozed below them), **Notes** (all
+  your quick notes, which used to be at the bottom of the page) and
+  **Recently closed** (the closed tabs, which used to be folded under the
+  windows). Each shows its count, and while you search, how many match
+  ("Notes 2 of 9"). Press **1**, **2** or **3** to switch. The page, the side
+  panel and the popup each remember the section you were in last. The
+  search box searches the section you are in.
+- **Recently closed, in full.** The section lists every closed tab TabVault
+  remembers (the last 200), with Reopen, Reopen all for a closed window, and
+  Clear. If remembering is off in Settings, it says so and offers **Turn
+  on**. Closed tabs of a private (incognito) window are no longer recorded.
+- Everything else is where it was: Find duplicates, Snapshots and the ⋯ menu
+  (Export, Import, Settings and the rest), and the command palette (Alt+K).
+- **Good to know.** The popup is for quick work. Things that open a dialog
+  of the browser or a second window (Import, Settings, bookmarks, Focus
+  mode) are in the full page; "Open TabVault" is one click away. In the
+  popup, Esc closes it rather than clearing the search.
+
 ## 1.8.1 — 2026-12-16 "Quick note's key, and the click"
 
 A fix: the Quick note shortcut now has a key that works, and it is shorter.

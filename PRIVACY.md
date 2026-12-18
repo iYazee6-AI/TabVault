@@ -1,6 +1,6 @@
 # TabVault Privacy Policy
 
-Effective date: 2026-12-11
+Effective date: 2026-12-18
 
 TabVault is a browser extension that shows every window and tab you have open
 in one page, and keeps local snapshots of your session so you can get it back.
@@ -23,7 +23,8 @@ TabVault stores, on your device only:
   tab saved to a shelf before it closed, that shelf's name), kept only in
   your browser's local extension storage, at most the last 200, cleared with
   the **Clear** button, and not recorded at all when you turn off **Remember
-  recently closed tabs** in Settings.
+  recently closed tabs** in Settings. Since 1.9 a tab of a private
+  (incognito) window is never recorded here.
 - **Shelves** — for each shelf you create: its name, and for every tab you
   or one of your idle rules saved to it, the tab's title, URL, favicon
   address, the name and colour of its tab group, the time it was saved and
@@ -32,7 +33,10 @@ TabVault stores, on your device only:
 - **Your settings** — appearance (theme), density, whether URLs are shown under titles, the
   snapshot debounce in seconds, how many snapshots to keep, whether duplicate
   finding ignores the URL `#hash`, whether restored tabs load lazily, what the
-  icon badge counts, whether the icon shows a site's notes count, the idle-tab setting (on or off, the idle time, whether
+  icon badge counts, whether the icon shows a site's notes count, what the
+  toolbar button opens (the popup, the full page or the side panel) and,
+  for an install from before 1.9, whether you have answered the one line
+  that offers the popup, the idle-tab setting (on or off, the idle time, whether
   pinned tabs are spared) and your idle rules (for each: the site pattern you
   typed, the idle time, the action — unload, shelve to a named shelf, or
   never — whether it is on, and whether its dry run was shown).
@@ -121,7 +125,10 @@ whatever the pages you have open happen to be.
   already sees. Where Chrome does not allow the box (its own pages, the Web
   Store, the PDF viewer), nothing is put on the page: the box opens in
   TabVault's side panel or on its own page. The shortcut does nothing in an
-  incognito window.
+  incognito window. When the toolbar button opens TabVault's popup (1.9),
+  a click on a site with notes shows them inside that popup, which is
+  TabVault's own page: nothing is put on the web page for it, and the popup
+  reads only the tab's address and title, as the TabVault page does.
 - **Focus mode** (1.4, only when you turn it on) draws a veil, a blurred
   overlay with a "Click to lift" pill, on top of the tabs in your other
   windows. For that it asks you, the first time, for Chrome's optional
@@ -172,7 +179,10 @@ next starts; `chrome.storage.session`, which the browser clears when it
 closes, for short-lived values: the snapshot debounce timer, when the browser
 session started, and when the idle-tab rule last ran and how many tabs it
 unloaded; and the
-extension page's own `localStorage`, for a copy of your Appearance choice).
+extension page's own `localStorage`, for a copy of your Appearance choice
+and, since 1.9, which of the page's three sections (Tabs, Notes, Recently
+closed) you were last in, one for the page, one for the side panel and one
+for the popup).
 TabVault has no
 server. It sends nothing to any server of its own, contains no analytics or
 telemetry, and never transmits, syncs, sells or shares your data with anyone,
@@ -276,7 +286,9 @@ weekly tidy skip incognito tabs entirely, so nothing of one is stored in the
 snoozed list or in anything the tidy keeps or closes into the vault; and
 group rules and idle rules never move, unload or close an incognito tab; and
 the Quick note shortcut does nothing in an incognito window: no box is
-drawn, no note is stored, and no notes count is shown on its tabs.
+drawn, no note is stored, and no notes count is shown on its tabs; and,
+since 1.9, a tab you close in an incognito window is not added to
+Recently closed, and the popup shows no notes for it.
 
 ## Children
 

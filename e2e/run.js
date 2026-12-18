@@ -4418,6 +4418,9 @@ async function main() {
         facts.push("from Recently closed Alt+K opened the palette and the menu's Settings its dialog; from Notes Snapshots opened in one click");
 
         step = "the section is remembered by the page";
+        // A fresh noteRequest (NJ's "show", under 15 s old) is acted on again by a page that reloads:
+        // the 1.8 request rule, not the section memory. Cleared so the reload tests the memory alone.
+        await ev(() => chrome.storage.session.remove("noteRequest"));
         await appPage.evaluate(() => window.TabVaultApp.setSection("recent"));
         const storedBefore = await appPage.evaluate(() => ({ stored: localStorage.getItem("tabvault.section.page"), url: location.href }));
         await appPage.reload();
