@@ -21,6 +21,23 @@ function runMigration() {
 }
 const ready = runMigration().catch((e) => console.warn("TabVault storage migration failed", e));
 
+// The settings, once, in one read and one write (lib/settings.js): 1.9's toolbar choice
+// (migrateActionOpens: a fresh install opens the popup; an install from before keeps its click and
+// is offered the popup once), then 1.3's idle rules (the 1.2 allowlist becomes never rules). It
+// runs before anything reads the toolbar setting: the click's memory and applyActionBehavior wait
+// for it, so an install from before 1.9 never shows the popup for a moment while it migrates.
+// It must come first because the fresh-install test is "nothing stored yet". self.migrateSettings
+// is for the e2e harness (an update cannot be played there).
+function migrateSettings() {
+  return chrome.storage.local.get("settings").then(({ settings }) => {
+    const a = TV.migrateActionOpens(settings || {});
+    const m = TV.migrateIdleRules(a.settings);
+    if (a.changed || m.changed) return chrome.storage.local.set({ settings: m.settings });
+  });
+}
+self.migrateSettings = migrateSettings;
+const settingsReady = migrateSettings().catch((e) => console.warn("TabVault settings migration failed", e));
+
 // ---- open the page -------------------------------------------------------
 async function openPage() {
   const existing = await chrome.tabs.query({ url: PAGE_URL + "*" });
@@ -71,8 +88,14 @@ function applyActionBehavior() {
       const [front] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
       const frontNoted = Boolean(TV.noteBadge({ tab: front, notes: ctx.notes, show: ctx.settings.notesBadge, focusOn: ctx.focusOn }));
       b = TV.actionBehavior(ctx.settings, frontNoted);
+      // 1.9: the popup is set or cleared here and only here, in the same pass as the panel's
+      // open-on-click, so the three modes never claim the click together (actionBehavior gives a
+      // popup only in popup mode and open-on-click only in panel mode). Whatever claims the click
+      // is let go first: leaving popup mode the popup is cleared before the panel is switched on.
+      if (!b.popup) await chrome.action.setPopup({ popup: "" });
       if (chrome.sidePanel) await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: b.openPanelOnActionClick });
       lastPanelOnClick = b.openPanelOnActionClick;
+      if (b.popup) await chrome.action.setPopup({ popup: b.popup });
       await chrome.action.setTitle({ title: b.title });
     } while (actionWanted);
     return b;
@@ -90,11 +113,11 @@ let clickCtx = null;
 let clickCtxGen = 0;
 function loadClickCtx() {
   const gen = ++clickCtxGen;
-  return Promise.all([getSettings(), TV.readNotes(chrome.storage.local).catch(() => []), getFocus()]).then(([settings, notes, focus]) => {
+  return settingsReady.then(() => Promise.all([getSettings(), TV.readNotes(chrome.storage.local).catch(() => []), getFocus()]).then(([settings, notes, focus]) => {
     const ctx = { settings, notes, focusOn: Boolean(focus && focus.on) };
     if (gen === clickCtxGen) clickCtx = ctx;
     return ctx;
-  });
+  }));
 }
 function patchClickCtx(changes, area) {
   if (!clickCtx) return false;
@@ -128,6 +151,17 @@ function clickPanel(windowId, inGesture, fallback) {
     () => ({ ok: true, did: "panel", late: !inGesture }),
     (e) => fallback("the side panel did not open: " + String((e && e.message) || e)));
 }
+// Popup mode, but the click reached the worker: Chrome had no popup set yet (the instant the
+// browser starts, before applyActionBehavior ran). The setting is put in place first, so the next
+// click is Chrome's own, then Chrome is asked to open the popup (chrome.action.openPopup, Chrome
+// 127 and later); refused or missing, the full page opens. The click never does nothing.
+function clickPopup(windowId, fallback) {
+  applyAction();
+  if (!chrome.action.openPopup) return fallback("this Chrome cannot open the popup from the worker");
+  return chrome.action.openPopup(typeof windowId === "number" ? { windowId } : {}).then(
+    () => ({ ok: true, did: "popup" }),
+    (e) => fallback("the popup did not open: " + String((e && e.message) || e)));
+}
 function runClickPlan(plan, tab, inGesture) {
   const windowId = tab && typeof tab.windowId === "number" ? tab.windowId : undefined;
   const late = !inGesture;
@@ -135,6 +169,7 @@ function runClickPlan(plan, tab, inGesture) {
   const notesPage = (why) => showNotes({ host: plan.host, target: "page" }).then(() => ({ ok: true, did: "notes-page", host: plan.host, late, why: why || "" }));
   if (plan.do === "open") {
     if (plan.where === "panel") return clickPanel(windowId, inGesture, page);
+    if (plan.where === "popup") return clickPopup(windowId, page);
     return page();
   }
   if (plan.do === "notes") {
@@ -351,11 +386,8 @@ const LAST_RUN_KEY = "autoDiscard.lastRun";
 self.idleClockOffset = 0;
 function idleNow() { return Date.now() + (Number(self.idleClockOffset) || 0); }
 
-// Settings version for 1.3: the 1.2 allowlist becomes never rules, once (lib/settings.js).
-const rulesReady = chrome.storage.local.get("settings").then(({ settings }) => {
-  const m = TV.migrateIdleRules(settings || {});
-  if (m.changed) return chrome.storage.local.set({ settings: m.settings });
-}).catch((e) => console.warn("TabVault idle-rules migration failed", e));
+// The settings migrations run once, at the top of this file (settingsReady); the idle rules wait for them.
+const rulesReady = settingsReady;
 
 // Every shelf write goes through this queue (the page only reads shelves).
 let shelfQueue = Promise.resolve();
@@ -533,7 +565,7 @@ const SESSION_START_KEY = "sessionStartedAt";
 
 function cacheTab(t) {
   if (!t || typeof t.id !== "number") return;
-  tabCache.set(t.id, { url: t.url || t.pendingUrl || "", title: t.title || "", favIconUrl: t.favIconUrl || "", windowId: t.windowId, groupId: t.groupId });
+  tabCache.set(t.id, { url: t.url || t.pendingUrl || "", title: t.title || "", favIconUrl: t.favIconUrl || "", windowId: t.windowId, groupId: t.groupId, incognito: Boolean(t.incognito) });
 }
 chrome.tabs.query({}).then((tabs) => { for (const t of tabs) if (!tabCache.has(t.id)) cacheTab(t); }).catch(() => {});
 if (chrome.tabGroups) {
@@ -585,7 +617,7 @@ async function describeClosed(tabId, cached) {
     const t = w.tabs.find((x) => x.id === tabId);
     if (!t) continue;
     const g = t.groupId === null ? null : (w.groups || []).find((x) => x.id === t.groupId);
-    return { url: t.url, title: t.title, favIconUrl: t.favIconUrl, windowId: w.id, groupTitle: g ? g.title : "" };
+    return { url: t.url, title: t.title, favIconUrl: t.favIconUrl, windowId: w.id, groupTitle: g ? g.title : "", incognito: Boolean(w.incognito) };
   }
   return null;
 }
@@ -598,7 +630,7 @@ function flushClosingWindow(windowId) {
   const closedAt = Date.now();
   Promise.all(bucket.items).then((infos) => {
     const batch = `w${windowId}-${closedAt}`;
-    return appendRecent(infos.filter(Boolean).map((info) => TV.closedEntry(info, { groupTitle: info.groupTitle, closedAt, batch, shelf: info.shelf, snooze: info.snooze })));
+    return appendRecent(infos.filter((info) => TV.keepClosed(info, OWN_PREFIX)).map((info) => TV.closedEntry(info, { groupTitle: info.groupTitle, closedAt, batch, shelf: info.shelf, snooze: info.snooze })));
   }).catch((e) => console.warn("TabVault recently-closed failed", e));
 }
 
@@ -622,7 +654,7 @@ chrome.tabs.onRemoved.addListener((tabId, info) => {
     bucket.items.push(described);
     return;
   }
-  described.then((d) => (d ? appendRecent([TV.closedEntry(d, { groupTitle: d.groupTitle, closedAt: Date.now(), shelf: d.shelf, snooze: d.snooze })]) : null))
+  described.then((d) => (d && TV.keepClosed(d, OWN_PREFIX) ? appendRecent([TV.closedEntry(d, { groupTitle: d.groupTitle, closedAt: Date.now(), shelf: d.shelf, snooze: d.snooze })]) : null))
     .catch((e) => console.warn("TabVault recently-closed failed", e));
 });
 chrome.windows.onRemoved.addListener((windowId) => flushClosingWindow(windowId));

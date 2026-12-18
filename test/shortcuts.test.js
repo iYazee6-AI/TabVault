@@ -101,3 +101,10 @@ test("no text of the product names a browser-level key from memory", () => {
     assert.equal(m[2], manifest.commands[m[1]].suggested_key.default, `the placeholder of ${m[1]} differs from manifest.json`);
   }
 });
+
+test("1 2 3 (1.9) open the Tabs, Notes and Recently closed sections, from the one table", () => {
+  assert.equal(findShortcut("1").action, "sectionTabs");
+  assert.equal(findShortcut("2").action, "sectionNotes");
+  assert.equal(findShortcut("3").action, "sectionRecent");
+  for (const k of ["1", "2", "3"]) assert.ok(/section/i.test(findShortcut(k).label), k);
+});

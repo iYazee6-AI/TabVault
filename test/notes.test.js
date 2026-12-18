@@ -455,7 +455,9 @@ test("noteActionTitle: how many notes and what the click does, singular and plur
   assert.equal(N.noteActionTitle(1000, "a.com"), "1000 notes for this site (a.com): click to open them");
 });
 
-const ctxOf = (over = {}) => ({ settings: withDefaults(over.settings || {}), notes: over.notes || [note({ id: "a" }), note({ id: "b" })], focusOn: Boolean(over.focusOn) });
+// The 1.8.1 rules below are written for the full page and the side panel; since 1.9 a fresh
+// install opens the popup, so the page mode is named here unless a test sets another.
+const ctxOf = (over = {}) => ({ settings: withDefaults({ actionOpens: "page", ...(over.settings || {}) }), notes: over.notes || [note({ id: "a" }), note({ id: "b" })], focusOn: Boolean(over.focusOn) });
 const webTab = (url, over = {}) => ({ id: 5, windowId: 2, url, status: "complete", incognito: false, ...over });
 test("actionClickPlan: a tab with the notes badge opens the box; without it the click does what it did before", () => {
   const plan = (tab, over) => N.actionClickPlan({ tab, ctx: ctxOf(over), ownPrefix: own });
@@ -532,4 +534,26 @@ test("menuNoteAction: the menu's Quick note opens the TabVault page in an incogn
   assert.equal(N.menuNoteAction({ id: 1, windowId: 1, url: "chrome://settings/", status: "complete" }, own), "note", "the panel fallback");
   assert.equal(N.menuNoteAction(undefined, own), "note", "no tab: the dashboard fallback");
   assert.deepEqual(N.quickNoteTarget({ id: 1, windowId: 1, url: "https://a.com/", status: "complete", incognito: true }, own), { mode: "none", host: "" }, "the incognito rule itself is unchanged");
+});
+
+// ---- the popup (1.9) ---------------------------------------------------------------------------------
+test("actionClickPlan (1.9): popup mode; a click that reaches the worker before the popup is set asks for the popup", () => {
+  const plan = (tab, over) => N.actionClickPlan({ tab, ctx: ctxOf(over), ownPrefix: own });
+  assert.deepEqual(plan(webTab("https://other.com/"), { settings: { actionOpens: "popup" } }), { do: "open", where: "popup", host: "" });
+  assert.deepEqual(plan(webTab("https://github.com/x"), { settings: { actionOpens: "popup" } }), { do: "box", where: "popup", host: "github.com" }, "a noted site still gets its notes");
+  assert.deepEqual(plan(webTab("https://github.com/x", { status: "loading" }), { settings: { actionOpens: "popup" } }), { do: "notes", where: "popup", host: "github.com" });
+  assert.deepEqual(N.actionClickPlan({ tab: webTab("https://other.com/"), ctx: { settings: withDefaults({}), notes: [], focusOn: false }, ownPrefix: own }), { do: "open", where: "popup", host: "" }, "a fresh install");
+});
+
+test("popupSiteNotes (1.9): the front tab's site notes, newest first, for the top of the popup", () => {
+  const list = [note({ id: "a", createdAt: 1 }), note({ id: "b", createdAt: 5 }), note({ id: "c", host: "other.com" }), note({ id: "d", scope: "all", host: "" })];
+  const got = N.popupSiteNotes({ tab: webTab("https://www.github.com/pulls"), notes: list, show: true });
+  assert.equal(got.host, "github.com");
+  assert.deepEqual(got.notes.map((n) => n.id), ["b", "a"], "only this site's notes, never the all-sites ones");
+  assert.equal(N.popupSiteNotes({ tab: webTab("https://other.org/"), notes: list, show: true }), null, "a site without notes");
+  assert.equal(N.popupSiteNotes({ tab: webTab("https://github.com/"), notes: list, show: false }), null, "the notes count turned off in Settings turns this off too, as with the click");
+  assert.equal(N.popupSiteNotes({ tab: webTab("https://github.com/", { incognito: true }), notes: list, show: true }), null, "never in a private window");
+  assert.equal(N.popupSiteNotes({ tab: webTab("chrome://settings/"), notes: list, show: true }), null);
+  assert.equal(N.popupSiteNotes({ tab: null, notes: list, show: true }), null);
+  assert.equal(N.popupSiteNotes({ tab: webTab("https://github.com/"), notes: list, show: true, focusOn: true }).host, "github.com", "Focus mode does not hide notes inside the popup");
 });
